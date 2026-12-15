@@ -4,7 +4,7 @@
 [![C++](https://img.shields.io/badge/C%2B%2B-17-00599C.svg)](CMakeLists.txt)
 [![Python](https://img.shields.io/badge/python-3.9%E2%80%933.14-3776AB.svg)](pyproject.toml)
 [![Platform](https://img.shields.io/badge/platform-RDK%20S100%20%2F%20S100P%20%2F%20S600%20(aarch64)-0A7BBB.svg)](#requirements)
-[![Version](https://img.shields.io/badge/version-0.9.0-informational.svg)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-0.10.0-informational.svg)](CHANGELOG.md)
 
 **English** | [简体中文](README.md)
 
@@ -185,7 +185,7 @@ Prefer a clean, reproducible environment? Create one and pin a version:
 conda create -n bcdl -c https://mirrors.ruis.ai/conda -c conda-forge \
     python=3.12 bcdl
 conda activate bcdl
-# or pin an exact build:   conda install ... "bcdl=0.9.0"
+# or pin an exact build:   conda install ... "bcdl=0.10.0"
 ```
 
 To avoid passing `-c` every time, add the channel to the env (it must sit
@@ -609,6 +609,15 @@ cmake --build build -j
 ```
 
 This builds the `bcdl` library, the C++ examples, and the `bcdl_py` Python module.
+
+The CPU kernels that take almost 40% off a LingBot depth-refinement frame and make
+PointPillars several times faster (`libbcdl_cpu_ops.so`, see `runtime_info()` in [docs/API.md](docs/API.md))
+build only with the hobot kernel headers (`ude/`, `hbtl/`), which the board image
+does not have; they are in the OpenExplorer toolchain's
+`hbdk4_runtime_aarch64_unknown_linux_gnu_nash` wheel. Unpack it and configure with
+`-DBCDL_HBTL_INCLUDE_DIR=<.../include>`. Without the headers everything else builds
+as usual and the runtime's own kernels are used; `BCDL_CPU_OPS_LIB=<path>/libbcdl_cpu_ops.so`
+in the environment points a build at a copy of the library from elsewhere.
 
 **Install & consume from CMake** — `find_package(bcdl)` is supported:
 

@@ -22,7 +22,8 @@ bcdl = pytest.importorskip("bcdl")
 def test_runtime_info_names_the_loaded_runtime():
     info = bcdl.runtime_info()
     print(info)
-    assert set(info) == {"dnn_version", "ucp_version", "soc_name", "dnn_library"}
+    assert set(info) == {"dnn_version", "ucp_version", "soc_name", "dnn_library", "cpu_ops"}
+    assert info["cpu_ops"] == "on" or info["cpu_ops"].startswith("off: ")
     assert info["dnn_version"] and info["ucp_version"]
     assert "RDK" in info["soc_name"]
     lib = info["dnn_library"]

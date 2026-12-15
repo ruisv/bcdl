@@ -83,8 +83,42 @@ python -c "import bcdl; print(bcdl.__version__)"
   `StereoPipeline`）在 C++ 里自己做预处理，直接吃一帧原始 BGR。
 - **`__version__`** 即 `bcdl.__version__`。
 - **`runtime_info()`** 返回进程加载的 hobot 运行时：`dnn_version`、`ucp_version`、
-  `soc_name`，以及 `dnn_library` —— libdnn 实际加载自哪个文件，正常应在
+  `soc_name`、`dnn_library` —— libdnn 实际加载自哪个文件，正常应在
   `/usr/hobot/lib` 下。在别处说明有另一份 SDK 挡住了板上的那份；提交 bug 时请附上它。
+  `cpu_ops` 说明是否用上了 BCDL 自己的 CPU 算子：加载模型之后是 `"on"`，否则是
+  `"off: <原因>"`（见下文）。
+
+### CPU 算子
+
+有些编译好的模型会把一部分算子留在 CPU 上，hobot 运行时只用一个核来算它们。BCDL
+为其中最费时的几种带了更快的实现——双线性上采样（`Resize2dBilinearNHWC`）、int16
+量化与反量化、`ScatterND`、`Greater`——并让运行时改用它们。结果与运行时自己的算子
+逐位相同，变的只有耗时。RDK S100P 上，只计推理：
+
+| 模型 | 运行时自己的算子 | BCDL 的 |
+|---|---|---|
+| LingBot 深度补全（`lingbot_depth_v05_int16`） | 1452 ms | 895 ms |
+| PointPillars 体素编码器（`pointpillars_vfe`） | 289 ms | 21 ms |
+| PointPillars 骨干（`pointpillars_backbone`） | 104 ms | 14 ms |
+| Depth Anything V2（`depth_any`） | 104 ms | 98 ms |
+
+不需要任何配置：`import bcdl` 时就安排好了，第一次加载模型时生效。在没有测试过的
+hobot 运行时上（HBRT 4.7 以外的版本；S100 / S100P / S600 的系统镜像都是 4.7）它不会
+启用，一切照旧用运行时自己的算子。两个环境变量，在 `import bcdl` 时读取：
+
+| 变量 | 作用 |
+|---|---|
+| `BCDL_CPU_OPS=0` | 用运行时自己的算子 |
+| `BCDL_CPU_OPS_THREADS=n` | 每个算子用几个 CPU 核（默认 2，12 核及以上的板子是 4；`1` 最省 CPU 时间） |
+
+运行时每个进程只在第一次加载模型时装载一次算子。如果程序里还要通过别的库加载模型，
+请在加载任何模型之前先 `import bcdl`。BLLM 也用同样的方式装自己的算子，两者谁先
+import 都可以。
+
+```python
+>>> e = bcdl.Engine("models/pointpillars_vfe.hbm"); bcdl.runtime_info()["cpu_ops"]
+'on'
+```
 
 ---
 

@@ -45,6 +45,7 @@ include/bcdl/, src/   库：core / backend / preproc / media / tasks / tracks / 
   tasks/       det · cls · pose · seg · obb · semseg · depth · ocr
   tracks/      ByteTrack 多目标跟踪器
   pipeline/    同步 / 异步检测 · 跟踪 · 双目
+src/cpu_ops/   libbcdl_cpu_ops.so：由 hobot 运行时加载的 CPU 算子（见 README 的从源码构建）
 python/        nanobind 绑定（NumPy <-> 张量）
 examples/      独立的 C++ 程序
 tests/         pytest 测试套件（NumPy 解码 + 板端端到端）

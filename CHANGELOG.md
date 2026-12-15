@@ -14,7 +14,52 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.10.0] — 2026-12-15
+
 ### Added
+- **CPU kernels for the operators some models leave on the CPU (`libbcdl_cpu_ops.so`),
+  on by default.** A compiled graph runs the operators the BPU cannot take on the CPU,
+  and the hobot runtime does that on one core: LingBot depth refinement spends 40% of a
+  frame on three bilinear upsamplings, the PointPillars voxel encoder and backbone over
+  90% on int16 conversions, a `ScatterND` and a `Greater`. Before it loads its first
+  model, BCDL now has the runtime use its own NEON kernels for those, on two cores (four
+  on a board with 12 or more). Every one reproduces the runtime's arithmetic exactly —
+  every output of these graphs, and the depth maps and 3-D boxes drawn from them, are
+  byte for byte what they were. Inference alone, RDK S100P:
+
+  | model | before | after |
+  |---|---|---|
+  | `lingbot_depth_v05_int16` (RGB-D refinement) | 1452 ms | **895 ms** |
+  | `pointpillars_vfe` (voxel encoder) | 289 ms | **21 ms** |
+  | `pointpillars_backbone` | 104 ms | **14 ms** |
+  | `depth_any` (Depth Anything V2) | 104 ms | **98 ms** |
+
+  The whole PointPillars chain, sweep to boxes, goes from 459 ms to 103 ms. Any operator
+  layout, type or attribute the kernels do not cover goes to the runtime's own kernel.
+  Building the library takes the runtime's kernel headers (`-DBCDL_HBTL_INCLUDE_DIR`, see
+  the README); without them everything else builds as before.
+- **`bcdl.runtime_info()["cpu_ops"]`** (`RuntimeInfo::cpu_ops` in C++): `"on"`, or
+  `"off: <why>"`. The kernels are enabled on the HBRT 4.7 hobot runtime (the RDK S100 /
+  S100P / S600 images); on any other the runtime's own stay in use. `BCDL_CPU_OPS=0`
+  switches them off, `BCDL_CPU_OPS_THREADS=n` sets the cores.
+- **`bcdl::enableCpuOps()` in C++.** The runtime picks its kernels up once per process, at
+  the first model load, so a program in which another library loads a model first calls
+  this before it does; in Python, `import bcdl` has done so. A library that registers
+  kernels the same way (BLLM) can be imported before or after BCDL: each adds only its own
+  entry to `HB_NN_CUSTOM_LIB_PATH` and takes only its own out again after the load.
+- **A model for monocular 3-D detection: `mono3d_m3_384x1280_tsplit_nashm`.**
+  The SMOKE head (`Mono3dDetector`) had shipped without a catalogued model. This
+  build — a SMOKE head on DINOv3 ViT-S/16 + DPT, trained on KITTI — runs the
+  ViT's five prefix tokens (class + four registers) as their own residual stream.
+  They reach residual values near 1800 against the patch tokens' usual under
+  100, so a build that quantizes all tokens with one scale gets an int16 step
+  too coarse for depth: the all-int16 build of the same network is three times
+  slower and reads depth about 0.35 m short on average. On KITTI val (3769
+  frames, R40, Car at IoU 0.7) the split build scores 3D 10.15 / 6.89 / 5.97
+  against the int16 build's 7.82 / 5.53 / 4.71. The weights are KITTI-trained
+  and not published; `fetch_models.sh` stages your own build, and
+  `tests/test_mono3d_board_py.py` checks it against the labels of the staged
+  KITTI frame, heading included. See `docs/MODELS.md`.
 - **Chinese documentation beyond the API references.** `CHANGELOG.zh.md`,
   `docs/MODELS.zh.md`, `docs/GDC.zh.md` and `CONTRIBUTING.zh.md` translate their
   English counterparts in full, and the Chinese README links to them. The
@@ -1124,7 +1169,8 @@ First tagged release. On-board validated on RDK S100P (79 passed, 1 skipped).
   (`scripts/board_bench.py`), repo-local model dir (`scripts/fetch_models.sh`),
   two-tier test suite (Engine-free NumPy + on-board real-model).
 
-[Unreleased]: https://github.com/ruisv/bcdl/compare/v0.9.0...HEAD
+[Unreleased]: https://github.com/ruisv/bcdl/compare/v0.10.0...HEAD
+[0.10.0]: https://github.com/ruisv/bcdl/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/ruisv/bcdl/compare/v0.8.1...v0.9.0
 [0.8.1]: https://github.com/ruisv/bcdl/compare/v0.8.0...v0.8.1
 [0.8.0]: https://github.com/ruisv/bcdl/compare/v0.7.5...v0.8.0

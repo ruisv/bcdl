@@ -10,7 +10,7 @@ from numpy.typing import NDArray
 
 def runtime_info() -> dict:
     """
-    The hobot runtime this process loaded: dnn_version, ucp_version, soc_name, and dnn_library (the file libdnn was resolved from; normally under /usr/hobot/lib).
+    The hobot runtime this process loaded: dnn_version, ucp_version, soc_name, dnn_library (the file libdnn was resolved from; normally under /usr/hobot/lib) and cpu_ops ("on", or "off: <why>").
     """
 
 class Engine:

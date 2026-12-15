@@ -156,11 +156,23 @@ bcdl::RuntimeInfo r = bcdl::runtimeInfo();   // safe before any Engine exists
 // r.soc_name     "D-Robotics RDK S100P V1P0"
 // r.dnn_library  "/usr/hobot/lib/libdnn.so" — anywhere else means another copy
 //                of the SDK is shadowing the board's
+// r.cpu_ops      "on" after a model is loaded, or "off: <why>" — BCDL's CPU kernels
 ```
 
 | Member | Meaning |
 |---|---|
-| `runtimeInfo()` | `RuntimeInfo` with the four fields above (`dnn_library` is `""` if the linker cannot say) |
+| `runtimeInfo()` | `RuntimeInfo` with the five fields above (`dnn_library` is `""` if the linker cannot say) |
+| `enableCpuOps()` | have the runtime use BCDL's CPU kernels (`libbcdl_cpu_ops.so`); takes effect at the first model load of the process |
+
+`cpu_ops` is about `libbcdl_cpu_ops.so`: faster kernels, with the runtime's
+results bit for bit, for the operators some graphs leave on the CPU (bilinear
+upsampling, int16 quantize / dequantize, `ScatterND`, `Greater`). BCDL calls
+`enableCpuOps()` before it loads its first model. The hobot runtime picks its
+kernels up once per process, at the first model load, so in a program where
+another library loads a model first, call it before that library does.
+`BCDL_CPU_OPS=0` in the environment keeps the runtime's own kernels,
+`BCDL_CPU_OPS_THREADS=n` sets the CPU cores used. On a hobot runtime it was not
+tested with (anything but HBRT 4.7), it stays off.
 
 ---
 

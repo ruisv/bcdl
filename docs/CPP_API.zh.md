@@ -146,11 +146,20 @@ bcdl::RuntimeInfo r = bcdl::runtimeInfo();   // 可以在任何 Engine 之前调
 // r.soc_name     "D-Robotics RDK S100P V1P0"
 // r.dnn_library  "/usr/hobot/lib/libdnn.so" —— 在别处说明有另一份 SDK
 //                挡住了板上的那份
+// r.cpu_ops      加载模型之后是 "on"，否则是 "off: <原因>" —— BCDL 的 CPU 算子
 ```
 
 | 成员 | 含义 |
 |---|---|
-| `runtimeInfo()` | 返回带上述四个字段的 `RuntimeInfo`（链接器给不出路径时 `dnn_library` 为 `""`） |
+| `runtimeInfo()` | 返回带上述五个字段的 `RuntimeInfo`（链接器给不出路径时 `dnn_library` 为 `""`） |
+| `enableCpuOps()` | 让运行时从本进程第一次加载模型起改用 BCDL 的 CPU 算子（`libbcdl_cpu_ops.so`） |
+
+`cpu_ops` 说的是 `libbcdl_cpu_ops.so`：为某些图留在 CPU 上的算子（双线性上采样、
+int16 量化 / 反量化、`ScatterND`、`Greater`）提供的更快实现，结果与运行时自己的
+逐位相同。BCDL 在加载第一个模型之前会调用 `enableCpuOps()`。hobot 运行时每个进程只在
+第一次加载模型时装载一次算子，所以如果程序里另一个库先加载模型，要在它之前调用。
+环境变量 `BCDL_CPU_OPS=0` 保留运行时自己的算子，`BCDL_CPU_OPS_THREADS=n` 设置使用的
+CPU 核数。在没有测试过的 hobot 运行时上（HBRT 4.7 以外）它不会启用。
 
 ---
 

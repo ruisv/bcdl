@@ -48,6 +48,7 @@ include/bcdl/, src/   library: core / backend / preproc / media / tasks / tracks
   tasks/       det · cls · pose · seg · obb · semseg · depth · ocr
   tracks/      ByteTrack multi-object tracker
   pipeline/    sync / async detection · tracking · stereo
+src/cpu_ops/   libbcdl_cpu_ops.so: CPU kernels the hobot runtime loads (see README, build from source)
 python/        nanobind bindings (NumPy <-> tensors)
 examples/      standalone C++ programs
 tests/         pytest suite (NumPy decode + on-board end-to-end)

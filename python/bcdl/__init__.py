@@ -21,10 +21,11 @@ def runtime_info() -> dict[str, str]:
 
     BCDL links against the hobot SDK that ships with the board's OS image rather
     than bundling one, so the runtime always matches the board's firmware. Keys:
-    ``dnn_version``, ``ucp_version``, ``soc_name`` and ``dnn_library`` -- the file
+    ``dnn_version``, ``ucp_version``, ``soc_name``, ``dnn_library`` -- the file
     libdnn was resolved from, normally under ``/usr/hobot/lib``. A path anywhere
-    else means another copy of the SDK is shadowing the board's; include this
-    dict in bug reports.
+    else means another copy of the SDK is shadowing the board's. ``cpu_ops`` is
+    ``"on"`` once a model is loaded with BCDL's CPU kernels in use, else
+    ``"off: <why>"``. Include this dict in bug reports.
     """
     return dict(bcdl_py.runtime_info())
 

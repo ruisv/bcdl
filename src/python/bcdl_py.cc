@@ -121,6 +121,11 @@ NB_MODULE(bcdl_py, m) {
   m.doc() = "BCDL — BPU Common Deep Learning (C++ core)";
   m.attr("__version__") = BCDL_VERSION_STRING;
 
+  // At import and not only at BCDL's first model load: a program that also runs another
+  // library's models may well load one of those first, and the runtime picks its kernels
+  // up only once.
+  bcdl::enableCpuOps();
+
   m.def(
       "runtime_info",
       []() {
@@ -130,11 +135,12 @@ NB_MODULE(bcdl_py, m) {
         d["ucp_version"] = r.ucp_version;
         d["soc_name"] = r.soc_name;
         d["dnn_library"] = r.dnn_library;
+        d["cpu_ops"] = r.cpu_ops;
         return d;
       },
       "The hobot runtime this process loaded: dnn_version, ucp_version, "
-      "soc_name, and dnn_library (the file libdnn was resolved from; normally "
-      "under /usr/hobot/lib).");
+      "soc_name, dnn_library (the file libdnn was resolved from; normally "
+      "under /usr/hobot/lib) and cpu_ops (\"on\", or \"off: <why>\").");
 
   nb::class_<bcdl::Engine>(m, "Engine")
       .def(nb::init<const std::string&, const std::string&>(), "hbm_path"_a,

@@ -2,6 +2,7 @@
 
 #include <dlfcn.h>
 
+#include "core/cpu_ops_loader.h"
 #include "hobot/dnn/hb_dnn.h"
 #include "hobot/hb_ucp.h"
 
@@ -21,6 +22,7 @@ RuntimeInfo runtimeInfo() {
   if (dladdr(reinterpret_cast<void*>(&hbDNNGetVersion), &dl) != 0) {
     info.dnn_library = orEmpty(dl.dli_fname);
   }
+  info.cpu_ops = detail::cpuOpsStatus();
   return info;
 }
 

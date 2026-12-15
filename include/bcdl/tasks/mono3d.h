@@ -18,7 +18,9 @@ class Engine;  // backend/engine.h — referenced by ref, not owned.
 // projected 3D center, and an 8-channel regression map at that pixel carries
 // everything needed to lift it to a full 3D box given the camera intrinsics.
 //
-// MODEL CONTRACT (mono3d_m3_384x1280_nashm.hbm, verified on board)
+// MODEL CONTRACT (mono3d_m3_384x1280_tsplit_nashm.hbm, verified on board)
+//   The contract is the network's, so every build of it shares it; the build to
+//   take is "_tsplit" (docs/MODELS.md says why the int16 and int8 ones are not).
 //   input  "image": [1,3,384,1280] F32 RGB CHW. Preproc = warp original image
 //          to 384x1280 (see geometry note below) + /255 + ImageNet normalize
 //          (mean .485/.456/.406, std .229/.224/.225). Normalization is NOT

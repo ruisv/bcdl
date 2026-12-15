@@ -61,6 +61,7 @@
 | 异常检测 | `glass_bottle_int8_nashm_288x288.hbm` | GLASS (WideResNet-50) | 288×288 | 转换 |
 | 激光雷达 3-D 检测 | `pointpillars_vfe.hbm` + `pointpillars_backbone.hbm` + `pointpillars_head_int16_nashm_248x216.hbm` | PointPillars (KITTI) | 11546 个 pillar → 496×432 BEV | zoo + 转换的头 |
 | 激光雷达 3-D 检测 —— 样例帧 | `models/kitti_frame/`（点云 + 图像 + 标定 + 标注） | 一帧 KITTI，从你自己的副本拷入 | — | **不分发**（见[怎么读激光雷达校验图](#怎么读激光雷达校验图)） |
+| 单目 3-D 检测 | `mono3d_m3_384x1280_tsplit_nashm.hbm` | DINOv3 ViT-S/16 + DPT 上的 SMOKE 头，KITTI 三类，自训 | 1280×384 | 转换（权重**不公开**，见[许可证](#许可证)） |
 | 稀疏特征点 | `xfeat_nashm_640x480.hbm` | XFeat | 640×480 | 转换 |
 | 超分 ×4 | `realesr_general_x4v3_nashm_128.hbm` | Real-ESRGAN Compact | 128×128 分块 | 转换 |
 | 超分 ×4 | `spanx4_ch48_nashm_128.hbm` | SPAN ch48 | 128×128 分块 | 转换 |
@@ -261,6 +262,7 @@ onnxruntime 在这个图上崩溃，编译时把它关掉了。以 int16 编译�
 | `_s100p` | DiffusionDrive | 第一个**按板子**而不是按 march 发布的预编译模型 —— 还有一个 `_s600` 兄弟版。它也是直接来自上游的全 int16 build，所以平时"后缀优先取 int8"的读法在这里不适用。配套的 anchor 文件不是可选的：没有 `kmeans_navsim_traj_20.npy`，扩散解码器就没有东西可去噪。 |
 | `_crop2` / `_resize2` | Lite Any Stereo V2 | 两种校准模式 —— 中心裁剪适配（centre-crop-fit）与缩放适配（resize-fit）。按你对图对做 letterbox 的方式来选；本仓的双目测试用的是中心裁剪的图对，优先用 `_crop2`。后缀里的 `2` 指的是校准**范围**。输出层的 int16 阈值由校准图对中包含的最大视差决定，而更早的 `_crop` / `_int16` build 是在没有近景的场景上校准的，所以它们**把视差截断在 131 px 和 47.7 px** —— 比这更近的东西都会读成更远，而且不报任何错。`2` 系列 build 加入了同样图对的副本，并把右视图左移，这样每个视差都增加了平移量而内容不变，阈值因此覆盖了模型完整的 0–192 px。第二个原因叠加在第一个之上：编译器按 8 个一批做校准，而对这个图，它只从每批的第一对取输出范围，所以 `2` 系列 build 还把每个校准图对重复了 8 次。在留出的 ETH3D 与 Middlebury 2021 场景上对照真值测量：crop（33 个场景）下，最差场景相对浮点模型的误差从 14.7 px 降到 0.30–0.43 px，落在旧范围以内的场景为更宽的范围付出约 0.07 px；resize（51 个场景）下，EPE 从 2.17 px 降到 0.60 px，Middlebury 的 bad-3px 比例从 17.3% 降到 3.6%。 |
 | `_int16` | LingBot-Depth | int8 PTQ 在这个网络上撑不住。编译毫无报错，返回的深度图格式规整，动态范围却塌了 —— 2.9–13.8 m，而浮点模型是 0.97–45.8 m；平均绝对相对误差 233%，余弦 0.53，掩膜 IoU 0.56。逐层报告说明了原因：LayerNorm 和 softmax 的 `Mul` 节点余弦只有 0.006，1418 个节点中有 1056 个低于 0.90。24 层的 ViT-L 正是"全 int16"这条规则要应对的情形。 |
+| `_tsplit` | Mono3D（DINOv3 ViT-S/16 上的 SMOKE） | 这个 ViT 带 5 个前缀 token（cls + 4 个 register），它们在残差流里的数值能到 1800 左右，而 patch token 大多在 100 以内。只要整个 token 序列共用一个量化尺度，int16 的步长就由这 5 个 token 决定，对 patch token 里的深度信息来说太粗：全 int16 的 build 编译毫无报错，延迟是 3 倍，深度平均读近约 0.35 m；纯 int8 一个框都检不出。`_tsplit` 让前缀 token 走自己的残差流 —— patch embedding 之后拆开，只在注意力内部合并，浮点下完全等价 —— 并把注意力矩阵乘的输入、线性层权重和 DPT neck 放到 int8。在 KITTI val 上（3769 帧，R40，Car，IoU 0.7，走本库自己的预处理和解码），它的 3D 是 10.15 / 6.89 / 5.97，int16 build 是 7.82 / 5.53 / 4.71。真正起作用的是拆分：同样的位宽不拆分，深度偏差会回来，中档 3D AP 掉约五分之一。 |
 | token 数 | LingBot-Depth | 上游网络没有固定分辨率：token 预算加上长宽比决定编码器网格。发布的 build 用 1200 个 token，即 30×40 网格、420×560 的编码器输入，解码器金字塔恰好落在 480×640，所以最后的 resize 是恒等变换。更大的预算（最多 3600）能换来精度，代价是注意力的平方级开销 —— 而这个图已经是本清单中最慢的模型了。 |
 
 ### LAS2 选 M 还是 L
@@ -388,7 +390,7 @@ scripts/fetch_models.sh
 在配套的 [**bcdl-model-zoo**](https://github.com/ruisv/bcdl-model-zoo) 仓库里，每个模型
 一个目录，位于 `models/<name>/`。上面每个**转换**项在那里都有配方：`las2`、`ppocr_v6`、
 `ppocr_v5`、`osnet`、`yolop`、`pidnet`、`superres`、`span`、`xfeat`、`yoloe`、
-`yoloe26_indoor`、`places365`、`vitpose`、`yolo26`、`yolo26_sem`、`face`、`edgesam`，
+`yoloe26_indoor`、`places365`、`vitpose`、`yolo26`、`yolo26_sem`、`face`、`edgesam`、`mono3d`，
 外加 `pointpillars` —— 它是那里唯一一个产物完全不在上表中的配方，因为它的权重不能再分发
 （见上文的两条链）。
 **板载**和 **zoo** 项是预编译的下载，不是转换产物，所以它们的"配方"就是来源 URL，由
@@ -553,6 +555,7 @@ LICENSE 文件和权重自己的模型卡；标为*未定论*的行，是没有�
 | ViTPose（easy_ViTPose 导出） | **代码** Apache-2.0，但全身 checkpoint 是从 **MAE（CC-BY-NC-4.0）**微调而来，并在 COCO-WholeBody（研究 / 非商用）上训练。请把权重视为**非商用** |
 | XFeat | Apache-2.0 —— 权重就提交在同一个仓库里，所以也在其覆盖范围内 |
 | PointPillars（官方发布的各段） | 经由 D-Robotics `rdk_model_zoo` —— 请核对其条款。网络是 OpenPCDet（Apache-2.0），权重在 KITTI 上训练；KITTI 是 CC BY-NC-SA，所以请把权重视为**非商用** |
+| Mono3D（DINOv3 ViT-S/16 + DPT 上的 SMOKE 头） | 在 **KITTI**（CC BY-NC-SA 3.0）上自训，起点是 Meta 的 **DINOv3** ViT-S/16 权重。DINOv3 License 要求再分发衍生物时附上许可证原文并标注 "Built with DINOv3"，并排除军事、武器及其他受贸易管制的用途。头和几何部分的代码来自 SMOKE（MIT）。KITTI 训练使权重为**非商用**。checkpoint 和 `.hbm` 都不公开；转换配方公开 |
 | KITTI（放置的校验帧） | **CC BY-NC-SA 3.0** —— 非商用、相同方式共享、署名。这里不再分发其中任何内容：`fetch_models.sh` 从*你的* KITTI 副本中拷出四个文件到 `models/kitti_frame/`，该目录已被 gitignore。渲染出的校验图已提交；其背后的数据没有 |
 | GLASS | MIT，代码**和**发布的权重都是。这些权重是在 **MVTec AD** 上训练的，而它是 CC BY-NC-SA 4.0 —— 所以随附的示例模型是**非商用**的。这一约束不会传递到部署上：这种方法要在客户自己的正常零件上重新训练，而本库发布的是运行时，不是权重 |
 | NeuFlow v2 | Apache-2.0，checkpoint 就提交在仓库里，所以许可证覆盖它们。训练数据是常见的光流数据组合（FlyingThings / Sintel / KITTI），它们自身的条款偏向研究用途 —— 每个光流模型都带着这条同样未定论的数据链 |

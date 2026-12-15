@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.18)
-project(bcdl LANGUAGES CXX VERSION 0.9.0)
+project(bcdl LANGUAGES CXX VERSION 0.10.0)
 
 # --- Guard: this project only builds on the aarch64 RDK board ----------------
 if(NOT CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64|arm64")
@@ -69,6 +69,7 @@ add_library(bcdl SHARED
   src/core/task.cc
   src/core/mem_pool.cc
   src/core/runtime.cc
+  src/core/cpu_ops_loader.cc
   src/backend/engine.cc
   src/backend/output_reader.cc
   src/backend/input_writer.cc
@@ -126,6 +127,8 @@ target_include_directories(bcdl PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
   $<BUILD_INTERFACE:${CMAKE_CURRENT_BINARY_DIR}/include>
   $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
+# Internal headers shared across src/ (core/cpu_ops_loader.h, cpu_ops/*.h).
+target_include_directories(bcdl PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
 # hobot::dnn = BPU runtime; hobot::media = hb_vp preproc (resize/warp/cvtcolor).
 target_link_libraries(bcdl PUBLIC hobot::dnn Threads::Threads)
 # dladdr() for runtimeInfo(); a separate libdl on glibc < 2.34.
@@ -192,6 +195,51 @@ target_compile_options(bcdl PRIVATE -Wall -Wextra)
 set_target_properties(bcdl PROPERTIES
   POSITION_INDEPENDENT_CODE ON
   BUILD_RPATH "${HOBOT_RUNTIME_LIB_DIRS}" INSTALL_RPATH "${HOBOT_RUNTIME_LIB_DIRS}")
+
+# --- CPU kernels (libbcdl_cpu_ops.so) ----------------------------------------
+# Loaded by the hobot runtime, never linked: see src/cpu_ops/plugin.cc. Building it
+# takes the runtime's kernel headers (ude/, hbtl/), which the board image does not
+# carry — they are in the OpenExplorer toolchain's hbdk4_runtime_aarch64 wheel, under
+# hbdk4/runtime/.../include. Without them the rest of BCDL builds the same and the
+# runtime's own kernels are used. enableCpuOps() looks for the library beside
+# libbcdl.so, which is where both the build tree and the install rule put it.
+set(BCDL_HBTL_INCLUDE_DIR "" CACHE PATH
+    "directory holding the hobot kernel headers ude/ and hbtl/")
+find_path(BCDL_HBTL_INCLUDE hbtl/internal/Dispatch/Dispatcher.h
+  HINTS "${BCDL_HBTL_INCLUDE_DIR}" NO_DEFAULT_PATH)
+find_library(HOBOT_HBTL_LIB NAMES hbtl HINTS "${HOBOT_LIB_DIR}" PATHS "${HOBOT_SYSTEM_LIB_DIR}")
+if(BCDL_HBTL_INCLUDE AND HOBOT_HBTL_LIB)
+  add_library(bcdl_cpu_ops MODULE src/cpu_ops/plugin.cc)
+  target_include_directories(bcdl_cpu_ops PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+  target_include_directories(bcdl_cpu_ops SYSTEM PRIVATE "${BCDL_HBTL_INCLUDE}")
+  # -ffp-contract=off: the kernels round exactly where the runtime's do, and a fused
+  # multiply-add would round once instead of twice.
+  target_compile_options(bcdl_cpu_ops PRIVATE -O3 -march=armv8.2-a -fvisibility=hidden
+                         -ffp-contract=off)
+  target_link_libraries(bcdl_cpu_ops PRIVATE hobot::dnn "${HOBOT_HBTL_LIB}" Threads::Threads)
+  # now: a symbol this runtime lacks fails the load, which the runtime logs and
+  # survives, instead of the first call. nodelete: its worker threads outlive any
+  # dlclose.
+  target_link_options(bcdl_cpu_ops PRIVATE -Wl,-z,now -Wl,-z,nodelete -Wl,--no-undefined
+                      -Wl,--allow-shlib-undefined)
+  set_target_properties(bcdl_cpu_ops PROPERTIES
+    BUILD_RPATH "${HOBOT_RUNTIME_LIB_DIRS}" INSTALL_RPATH "${HOBOT_RUNTIME_LIB_DIRS}")
+  if(BCDL_INSTALL)
+    install(TARGETS bcdl_cpu_ops LIBRARY DESTINATION "${CMAKE_INSTALL_LIBDIR}")
+  endif()
+
+  # tests/test_cpu_ops.py runs this: every kernel against the runtime's own on the
+  # layouts the models use and on the ones that must fall back. Not installed.
+  add_executable(cpu_ops_vs_stock tests/cpu_ops_vs_stock.cc)
+  target_include_directories(cpu_ops_vs_stock SYSTEM PRIVATE "${BCDL_HBTL_INCLUDE}")
+  target_compile_options(cpu_ops_vs_stock PRIVATE -O2)
+  target_link_libraries(cpu_ops_vs_stock PRIVATE hobot::dnn "${HOBOT_HBTL_LIB}" ${CMAKE_DL_LIBS})
+  target_link_options(cpu_ops_vs_stock PRIVATE -Wl,--allow-shlib-undefined)
+  set_target_properties(cpu_ops_vs_stock PROPERTIES BUILD_RPATH "${HOBOT_RUNTIME_LIB_DIRS}")
+  message(STATUS "CPU kernels: enabled (libbcdl_cpu_ops.so)")
+else()
+  message(STATUS "CPU kernels: skipped — set -DBCDL_HBTL_INCLUDE_DIR to build them")
+endif()
 
 # --- examples ----------------------------------------------------------------
 if(BCDL_BUILD_EXAMPLES)

@@ -311,6 +311,18 @@ else
   printf '  %-46s SKIPPED (set BCDL_SRC_KITTI for the camera view)\n' "kitti_frame/"
 fi
 
+# Monocular 3-D detection (a SMOKE head on DINOv3 ViT-S/16 + DPT, KITTI's three
+# classes). Take the "_tsplit" build. The ViT's five prefix tokens (class + four
+# registers) reach residual values near 1800 while the patch tokens mostly stay
+# under 100, so a build that quantizes the whole sequence with one scale lets
+# those five set the int16 step for everything: the all-int16 build is 3x slower
+# and reads depth about 0.35 m short on average, and plain int8 finds no boxes.
+# "_tsplit" runs the prefix tokens as their own residual stream. The weights are
+# KITTI-trained (non-commercial) and not published, so this only stages your own
+# build; the board test uses the KITTI frame above.
+copy_staged mono3d_m3_384x1280_tsplit_nashm.hbm \
+            mono3d/mono3d_m3_tsplit_out/mono3d_m3_384x1280_tsplit_nashm.hbm
+
 # M19 one-class anomaly detection, MVTec-AD "bottle". This one is an EXAMPLE,
 # not a general detector: the model is trained on a single product's normal
 # images, so deploying to another part means retraining the head. int8 is

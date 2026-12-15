@@ -13,7 +13,46 @@ BCDL 的所有重要变更都记录在这里。格式遵循
 
 ## [Unreleased]
 
+## [0.10.0] — 2026-12-15
+
 ### 新增
+- **为某些模型留在 CPU 上的算子提供 CPU 实现（`libbcdl_cpu_ops.so`），默认开启。**
+  编译好的图会把 BPU 接不了的算子放到 CPU 上跑，而 hobot 运行时只用一个核：LingBot
+  深度补全每帧 40% 的时间花在三次双线性上采样上，PointPillars 的体素编码器和骨干网络
+  90% 以上的时间花在 int16 转换、一个 `ScatterND` 和一个 `Greater` 上。现在 BCDL 在
+  加载第一个模型之前，就让运行时改用它自己的 NEON 实现，用两个核（12 核及以上的板子
+  用四个）。每个算子都精确复现运行时的算术——这些图的每个输出，以及由它们得到的深度图
+  和 3D 框，都与原来逐字节相同。只计推理，RDK S100P：
+
+  | 模型 | 之前 | 之后 |
+  |---|---|---|
+  | `lingbot_depth_v05_int16`（RGB-D 深度补全） | 1452 ms | **895 ms** |
+  | `pointpillars_vfe`（体素编码器） | 289 ms | **21 ms** |
+  | `pointpillars_backbone` | 104 ms | **14 ms** |
+  | `depth_any`（Depth Anything V2） | 104 ms | **98 ms** |
+
+  整条 PointPillars 链（点云到 3D 框）从 459 ms 降到 103 ms。这些实现没有覆盖的算子
+  布局、类型或属性，一律交给运行时自己的算子。构建这个库需要运行时的算子头文件
+  （`-DBCDL_HBTL_INCLUDE_DIR`，见 README）；没有它们时其余部分照旧构建。
+- **`bcdl.runtime_info()["cpu_ops"]`**（C++ 中为 `RuntimeInfo::cpu_ops`）：`"on"`，或
+  `"off: <原因>"`。这些算子在 HBRT 4.7 的 hobot 运行时上启用（RDK S100 / S100P / S600
+  的系统镜像）；在其他版本上继续用运行时自己的。`BCDL_CPU_OPS=0` 关闭它们，
+  `BCDL_CPU_OPS_THREADS=n` 设置使用的核数。
+- **C++ 新增 `bcdl::enableCpuOps()`。** 运行时每个进程只在第一次加载模型时装载一次
+  算子，所以如果程序里另一个库先加载模型，要在它之前调用这个函数；在 Python 里，
+  `import bcdl` 已经做了。以同样方式注册算子的库（BLLM）在 BCDL 之前或之后 import 都
+  可以：各自只往 `HB_NN_CUSTOM_LIB_PATH` 里加自己的一项，加载之后也只把自己那一项
+  取走。
+- **单目 3D 检测有了模型：`mono3d_m3_384x1280_tsplit_nashm`。** SMOKE 头
+  （`Mono3dDetector`）此前随库发布，却没有登记任何模型。这个 build 是 DINOv3
+  ViT-S/16 + DPT 上的 SMOKE 头，在 KITTI 上训练，它让 ViT 的 5 个前缀 token（cls
+  + 4 个 register）走自己的残差流。前缀 token 的残差数值接近 1800，patch token
+  通常在 100 以内，所以所有 token 共用一个量化尺度时，int16 的步长对深度来说太粗：
+  同一网络的全 int16 build 慢 3 倍，深度平均读近约 0.35 m。在 KITTI val 上（3769
+  帧，R40，Car，IoU 0.7），拆分 build 的 3D 是 10.15 / 6.89 / 5.97，int16 build 是
+  7.82 / 5.53 / 4.71。权重在 KITTI 上训练且不公开；`fetch_models.sh` 放置你自己
+  编出的 build，`tests/test_mono3d_board_py.py` 拿放置的 KITTI 帧的标注检查它，
+  朝向也在检查之列。见 `docs/MODELS.md`。
 - **API 参考之外的中文文档。** `CHANGELOG.zh.md`、`docs/MODELS.zh.md`、
   `docs/GDC.zh.md` 和 `CONTRIBUTING.zh.md` 完整翻译了对应的英文文档，中文 README
   也改为链接它们。中文更新日志与英文版逐版本对应；任何一边缺了某个版本或某一条，
@@ -882,7 +921,8 @@ BCDL 的所有重要变更都记录在这里。格式遵循
   （`scripts/fetch_models.sh`）、两层测试套件（不依赖 Engine 的 NumPy 测试 + 板上真实
   模型测试）。
 
-[Unreleased]: https://github.com/ruisv/bcdl/compare/v0.9.0...HEAD
+[Unreleased]: https://github.com/ruisv/bcdl/compare/v0.10.0...HEAD
+[0.10.0]: https://github.com/ruisv/bcdl/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/ruisv/bcdl/compare/v0.8.1...v0.9.0
 [0.8.1]: https://github.com/ruisv/bcdl/compare/v0.8.0...v0.8.1
 [0.8.0]: https://github.com/ruisv/bcdl/compare/v0.7.5...v0.8.0

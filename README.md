@@ -4,7 +4,7 @@
 [![C++](https://img.shields.io/badge/C%2B%2B-17-00599C.svg)](CMakeLists.txt)
 [![Python](https://img.shields.io/badge/python-3.9%E2%80%933.14-3776AB.svg)](pyproject.toml)
 [![Platform](https://img.shields.io/badge/platform-RDK%20S100%20%2F%20S100P%20%2F%20S600%20(aarch64)-0A7BBB.svg)](#运行环境要求)
-[![Version](https://img.shields.io/badge/version-0.9.0-informational.svg)](CHANGELOG.zh.md)
+[![Version](https://img.shields.io/badge/version-0.10.0-informational.svg)](CHANGELOG.zh.md)
 
 [English](README.en.md) | **简体中文**
 
@@ -170,7 +170,7 @@ python -c "import bcdl; print(bcdl.__version__)"
 conda create -n bcdl -c https://mirrors.ruis.ai/conda -c conda-forge \
     python=3.12 bcdl
 conda activate bcdl
-# 或锁定精确构建：   conda install ... "bcdl=0.9.0"
+# 或锁定精确构建：   conda install ... "bcdl=0.10.0"
 ```
 
 为了避免每次都带 `-c`，可以把该频道加进环境（它必须排在
@@ -522,6 +522,14 @@ cmake --build build -j
 ```
 
 这会构建 `bcdl` 库、C++ 示例，以及 `bcdl_py` Python 模块。
+
+让 LingBot 深度补全每帧少花近 40%、让 PointPillars 快数倍的 CPU 算子（`libbcdl_cpu_ops.so`，见
+[docs/API.zh.md](docs/API.zh.md) 里的 `runtime_info()`）需要 hobot 的算子头文件
+（`ude/`、`hbtl/`）才能构建，而板子的系统镜像里没有它们；它们在 OpenExplorer 工具链的
+`hbdk4_runtime_aarch64_unknown_linux_gnu_nash` wheel 里。解开后配置时加上
+`-DBCDL_HBTL_INCLUDE_DIR=<.../include>`。没有这些头文件时其余部分照常构建，使用运行时
+自己的算子；环境变量 `BCDL_CPU_OPS_LIB=<路径>/libbcdl_cpu_ops.so` 可以让构建改用别处的
+一份这个库。
 
 **从 CMake 安装并使用** —— 支持 `find_package(bcdl)`：
 

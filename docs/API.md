@@ -100,9 +100,47 @@ Every task is available at two levels — pick per how much you want BCDL to own
   preprocessing in C++ and take a raw BGR frame.
 - **`__version__`** is `bcdl.__version__`.
 - **`runtime_info()`** returns the hobot runtime the process loaded:
-  `dnn_version`, `ucp_version`, `soc_name`, and `dnn_library` — the file libdnn
+  `dnn_version`, `ucp_version`, `soc_name`, `dnn_library` — the file libdnn
   was resolved from, normally under `/usr/hobot/lib`. A path anywhere else means
   another copy of the SDK is shadowing the board's; include it in bug reports.
+  `cpu_ops` says whether BCDL's own CPU kernels are in use: `"on"` after a model
+  is loaded, or `"off: <why>"` (see below).
+
+### CPU kernels
+
+Some compiled models leave operators on the CPU, and the hobot runtime runs
+them on one core. BCDL brings faster kernels for the ones that cost the most —
+bilinear upsampling (`Resize2dBilinearNHWC`), int16 quantize and dequantize,
+`ScatterND`, `Greater` — and has the runtime use them. They give the runtime's
+results bit for bit; only the time changes. On an RDK S100P, inference alone:
+
+| model | runtime's kernels | BCDL's |
+|---|---|---|
+| LingBot depth refinement (`lingbot_depth_v05_int16`) | 1452 ms | 895 ms |
+| PointPillars voxel encoder (`pointpillars_vfe`) | 289 ms | 21 ms |
+| PointPillars backbone (`pointpillars_backbone`) | 104 ms | 14 ms |
+| Depth Anything V2 (`depth_any`) | 104 ms | 98 ms |
+
+There is nothing to configure. `import bcdl` arranges it, and the first model
+load switches it on. On a hobot runtime the kernels were not tested with
+(anything but HBRT 4.7, the S100 / S100P / S600 images) they stay off and the
+runtime's own run as before. Two environment variables, read when `bcdl` is
+imported:
+
+| variable | effect |
+|---|---|
+| `BCDL_CPU_OPS=0` | use the runtime's own kernels |
+| `BCDL_CPU_OPS_THREADS=n` | CPU cores per operator (default 2, or 4 with 12 cores or more; `1` uses the least CPU time) |
+
+The runtime picks its kernels up once per process, at the first model load. In
+a program that also loads models through another library, `import bcdl` before
+any of them is loaded. BLLM does the same for its own kernels; the two can be
+imported in either order.
+
+```python
+>>> e = bcdl.Engine("models/pointpillars_vfe.hbm"); bcdl.runtime_info()["cpu_ops"]
+'on'
+```
 
 ---
 
