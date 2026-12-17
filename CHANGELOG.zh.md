@@ -20,23 +20,24 @@ BCDL 的所有重要变更都记录在这里。格式遵循
   用自己的算子跑图里的 CPU 算子，只通过板子的驱动库（`libbpu`）驱动 BPU。结果与厂商
   运行时逐字节相同：测试板上全部 55 个 `.hbm` 文件的每个输出 —— 打包了多个模型的文件逐个图、
   NV12 输入在五种平面布局下、只比有效元素 —— 都等于 `libdnn` 加 BCDL 的 CPU 算子的
-  结果。RDK S100P 上只计推理，背靠背运行的最小值 / 中位数：
+  结果。RDK S100P 上只计推理，三种运行时交替背靠背运行的最小值 / 中位数。“libdnn”是厂商运行时原样，
+  BCDL 默认会给它加上自己的 CPU 算子（`BCDL_CPU_OPS=0` 则不加）：
 
-  | 模型 | libdnn + CPU 算子 | bpurt |
-  |---|---|---|
-  | `yolo26n_detect` 640×640 | 1.11 / 1.14 ms | **0.97 / 0.98 ms** |
-  | `yolo26s_det` 640×640 | 1.83 / 1.87 ms | **1.69 / 1.70 ms** |
-  | `xfeat` 640×480 | 0.96 / 1.00 ms | **0.86 / 0.88 ms** |
-  | `lingbot_depth_v05_int16` | 894.3 / 894.4 ms | 894.6 / 895.1 ms |
-  | `pointpillars_vfe` | 20.9 / 21.0 ms | **14.0 / 14.2 ms** |
-  | `pointpillars_backbone` | 14.0 / 14.7 ms | **13.7 / 13.8 ms** |
-  | `depth_any`（Depth Anything V2） | 98.3 / 98.4 ms | **98.0 / 98.1 ms** |
-  | `ppocrv5_server_det` 960×960 | 19.7 / 19.8 ms | **19.6 / 19.6 ms** |
-  | `ppocrv5_server_rec` 48×320 | 4.68 / 4.79 ms | **2.79 / 2.82 ms** |
-  | `paraformer_encoder_int16` | 24.6 / 24.7 ms | **24.5 / 24.6 ms** |
-  | `matcha_zh_en_dec_t512_int16` | 7.91 / 7.97 ms | **7.81 / 7.82 ms** |
-  | `vocos_16k_t256_int16` | 1.28 / 1.30 ms | **1.19 / 1.20 ms** |
-  | `silero_vad_16k_int16` | 0.33 / 0.34 ms | **0.20 / 0.21 ms** |
+  | 模型 | libdnn | libdnn + BCDL 的 CPU 算子 | bpurt |
+  |---|---|---|---|
+  | `yolo26n_detect` 640×640 | 1.12 / 1.14 ms | 1.11 / 1.14 ms | **0.97 / 0.98 ms** |
+  | `yolo26s_det` 640×640 | 1.84 / 1.86 ms | 1.85 / 1.87 ms | **1.69 / 1.70 ms** |
+  | `xfeat` 640×480 | 0.97 / 0.99 ms | 0.96 / 0.99 ms | **0.86 / 0.88 ms** |
+  | `lingbot_depth_v05_int16` | 1433.8 / 1439.6 ms | 894.0 / 894.4 ms | 894.1 / 894.4 ms |
+  | `pointpillars_vfe` | 284.8 / 285.7 ms | 20.8 / 21.1 ms | **14.0 / 14.2 ms** |
+  | `pointpillars_backbone` | 103.7 / 105.6 ms | 13.9 / 14.5 ms | **13.7 / 13.9 ms** |
+  | `depth_any`（Depth Anything V2） | 103.6 / 103.9 ms | 98.3 / 98.4 ms | **98.0 / 98.1 ms** |
+  | `ppocrv5_server_det` 960×960 | 19.7 / 19.8 ms | 19.7 / 19.8 ms | **19.6 / 19.6 ms** |
+  | `ppocrv5_server_rec` 48×320 | 4.68 / 4.78 ms | 4.70 / 4.78 ms | **2.80 / 2.83 ms** |
+  | `paraformer_encoder_int16` | 24.7 / 24.7 ms | 24.7 / 24.7 ms | **24.5 / 24.6 ms** |
+  | `matcha_zh_en_dec_t512_int16` | 7.90 / 7.94 ms | 7.90 / 7.93 ms | **7.80 / 7.82 ms** |
+  | `vocos_16k_t256_int16` | 1.27 / 1.29 ms | 1.27 / 1.30 ms | **1.19 / 1.20 ms** |
+  | `silero_vad_16k_int16` | 0.32 / 0.34 ms | 0.32 / 0.33 ms | **0.20 / 0.22 ms** |
 
   厂商的 `libdnn` 仍然保留：bpurt 跑不了的文件（比如有它没有实现的算子）在 libdnn 上
   运行，并在 stderr 打一行原因。`BCDL_RUNTIME=dnn` 让所有模型都走 libdnn；

@@ -544,6 +544,32 @@ outputs for each row are in the [Gallery](#gallery).
 ³ Tiled upscaling: `infer` is **one tile**, `decode` is the whole image
   (202×270 → 808×1080, 6 tiles).
 
+### Runtimes compared
+
+One `.hbm`, the same output bytes, inference time on three runtimes (RDK S100P, median ms, the three
+runtimes alternating back to back; minimums and details in [CHANGELOG.md](CHANGELOG.md), 0.11.0).
+"Vendor libdnn" is the vendor runtime as it ships; BCDL adds its CPU kernels to libdnn by default
+(`BCDL_CPU_OPS=0` turns them off); the default runtime is bpurt.
+
+| model | vendor libdnn | libdnn + BCDL's CPU kernels | bpurt (default) |
+|---|---|---|---|
+| yolo26n detect 640² | 1.14 | 1.14 | **0.98** |
+| yolo26s detect 640² | 1.86 | 1.87 | **1.70** |
+| XFeat 640×480 | 0.99 | 0.99 | **0.88** |
+| LingBot depth refinement (int16) | 1439.6 | 894.4 | 894.4 |
+| PointPillars voxel encoder | 285.7 | 21.1 | **14.2** |
+| PointPillars backbone | 105.6 | 14.5 | **13.9** |
+| Depth Anything V2 | 103.9 | 98.4 | **98.1** |
+| PP-OCRv5 detection 960² | 19.8 | 19.8 | **19.6** |
+| PP-OCRv5 recognition 48×320 | 4.78 | 4.78 | **2.83** |
+| Paraformer encoder (int16) | 24.7 | 24.7 | **24.6** |
+| Matcha decoder (int16) | 7.94 | 7.93 | **7.82** |
+| Vocos (int16) | 1.29 | 1.30 | **1.20** |
+| Silero VAD (int16) | 0.34 | 0.33 | **0.22** |
+
+Models with many CPU nodes (LingBot, PointPillars) gain most from the CPU kernels; pure-BPU models save
+0.1–0.2 ms a run on bpurt.
+
 Streaming throughput on yolo26s @1280×720: synchronous **216 FPS**, async
 overlap **334 FPS** (1.55×). Hardware **JPEG** decode (JPU) is **≈3.6–5.3×**
 faster than `cv2`/libjpeg on the sample images and offloads the CPU (zero-copy
