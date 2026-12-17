@@ -99,20 +99,39 @@ Every task is available at two levels — pick per how much you want BCDL to own
   (`TrackingPipeline`, `AsyncDetectionPipeline`, `StereoPipeline`) own
   preprocessing in C++ and take a raw BGR frame.
 - **`__version__`** is `bcdl.__version__`.
-- **`runtime_info()`** returns the hobot runtime the process loaded:
+- **`runtime_info()`** returns the runtimes the process loaded:
   `dnn_version`, `ucp_version`, `soc_name`, `dnn_library` — the file libdnn
   was resolved from, normally under `/usr/hobot/lib`. A path anywhere else means
   another copy of the SDK is shadowing the board's; include it in bug reports.
-  `cpu_ops` says whether BCDL's own CPU kernels are in use: `"on"` after a model
-  is loaded, or `"off: <why>"` (see below).
+  `cpu_ops` says whether BCDL's own CPU kernels are in use on libdnn: `"on"` after
+  a model is loaded there, or `"off: <why>"` (see below). `bpurt_version` and
+  `bpurt_library` are the version and the file of the bpurt that was loaded,
+  `bcdl_runtime` the `BCDL_RUNTIME` setting (below).
+
+### Runtimes
+
+Models run on **bpurt**, the BPU runtime BCDL and BLLM share: it reads the `.hbm` itself,
+runs the graph's CPU operators on its own kernels and drives the BPU through the
+board's driver library alone. Its results are the vendor runtime's, byte for
+byte. The vendor's **libdnn** stays: a file bpurt cannot run — an operator it
+has no kernel for, say — runs there, and one line on stderr says why.
+`Engine.runtime` tells which one a model got. `BCDL_RUNTIME`, read whenever an
+`Engine` is created, overrides the choice:
+
+| `BCDL_RUNTIME` | effect |
+|---|---|
+| unset, `auto` | bpurt; libdnn for the files bpurt refuses |
+| `dnn` | libdnn for every model |
+| `bpurt` | bpurt only: a file it refuses raises instead of falling back |
 
 ### CPU kernels
 
-Some compiled models leave operators on the CPU, and the hobot runtime runs
-them on one core. BCDL brings faster kernels for the ones that cost the most —
-bilinear upsampling (`Resize2dBilinearNHWC`), int16 quantize and dequantize,
-`ScatterND`, `Greater` — and has the runtime use them. They give the runtime's
-results bit for bit; only the time changes. On an RDK S100P, inference alone:
+These are for models that run on libdnn. Some compiled models leave operators
+on the CPU, and libdnn runs them on one core. BCDL brings faster kernels for the
+ones that cost the most — bilinear upsampling (`Resize2dBilinearNHWC`), int16
+quantize and dequantize, `ScatterND`, `Greater` — and has the runtime use them.
+They give the runtime's results bit for bit; only the time changes. On an RDK
+S100P, inference alone:
 
 | model | runtime's kernels | BCDL's |
 |---|---|---|
@@ -130,7 +149,7 @@ imported:
 | variable | effect |
 |---|---|
 | `BCDL_CPU_OPS=0` | use the runtime's own kernels |
-| `BCDL_CPU_OPS_THREADS=n` | CPU cores per operator (default 2, or 4 with 12 cores or more; `1` uses the least CPU time) |
+| `BCDL_CPU_OPS_THREADS=n` | CPU cores per operator (default 2, or 4 with 12 cores or more; `1` uses the least CPU time). bpurt reads it too, when an `Engine` is created. |
 
 The runtime picks its kernels up once per process, at the first model load. In
 a program that also loads models through another library, `import bcdl` before
@@ -138,6 +157,7 @@ any of them is loaded. BLLM does the same for its own kernels; the two can be
 imported in either order.
 
 ```python
+>>> os.environ["BCDL_RUNTIME"] = "dnn"      # the kernels are libdnn's
 >>> e = bcdl.Engine("models/pointpillars_vfe.hbm"); bcdl.runtime_info()["cpu_ops"]
 'on'
 ```
@@ -166,17 +186,19 @@ outs = engine.infer([x])                     # outs[i] reshaped to output_shape(
 | `Engine(hbm_path, model_name="")` | Load a model. `model_name` selects one packaged model if the `.hbm` holds several; the default takes the first. |
 | `Engine.model_names(hbm_path) -> list[str]` | Static: every model packed into an `.hbm`, without loading it. |
 | `model_name -> str` | The active model's name. |
+| `runtime -> str` | `"bpurt"` or `"dnn"`: the runtime this model runs on (see [Runtimes](#runtimes)). |
 | `num_inputs / num_outputs -> int` | Tensor counts. |
 | `input_name(i) / output_name(i) -> str` | Tensor name as compiled (the ONNX name). |
 | `input_shape(i) / output_shape(i) -> list[int]` | Tensor shape. |
-| `input_bytes(i) -> int` | Allocated device-buffer size for input `i` (after BPU stride alignment). |
+| `input_bytes(i) -> int` | Size of input `i` in the device layout (after BPU stride alignment). |
 | `input_packed_bytes(i) -> int` | Size of input `i` as a contiguous row-major array. Smaller than `input_bytes(i)` when the model pads a dimension. |
 | `input_stride(i) -> list[int]` | Resolved byte strides of input `i`, innermost last. |
 | `output_stride(i) -> list[int]` | Resolved byte strides of output `i`. Outputs pad too — reshaping the raw buffer flat shears the tensor. |
 | `output_packed_bytes(i) -> int` | Size of output `i` as a contiguous row-major array. Smaller than the device buffer when the model pads a dimension. |
 | `output_packed(i) -> bytes` | Output `i` gathered into a contiguous row-major array of its declared shape and dtype: padding removed, quantization left alone. `infer()` already returns this; it is for callers who drive the engine themselves. |
 | `input_dtype(i) / output_dtype(i) -> str` | NumPy dtype string (e.g. `"float32"`, `"float16"`, `"int8"`). |
-| `infer(inputs, timeout_ms=0) -> list[np.ndarray]` | Copy inputs into device buffers, run, return one array per output. `timeout_ms=0` blocks. |
+| `infer(inputs, timeout_ms=0) -> list[np.ndarray]` | Copy inputs into device buffers, run, return one array per output. `timeout_ms=0` blocks; on bpurt a non-zero `timeout_ms` bounds each BPU segment and `0` means 60 s per segment (after a timeout there, create a new `Engine`). |
+| `bind_nv12(image) -> bool` | Run the next `infer([])` on an NV12 `VpImage` where it is — a JPU/VPU-decoded frame goes to the BPU without a copy. `False`, binding nothing, when the layout does not allow it (a frame size other than the model's, a fused 1-input model, rows not on 64 bytes); pass the pixels to `infer()` then. Later inferences read the Engine's own buffers again. |
 
 > **Padded outputs are gathered for you.** `infer()` returns packed row-major
 > arrays even when the model pads a dimension (ViTPose's `[1,133,64,48]` heatmap

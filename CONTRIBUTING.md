@@ -24,9 +24,11 @@ project's [Apache License 2.0](LICENSE).
 
 ## The one hard constraint: build on the board
 
-BCDL links the D-Robotics **hobot SDK** (`hbDNN`, `hbUCP`, `hb_vp`, media/codec),
-which exists **only on RDK S100 / S100P / S600 hardware** (`/usr/include/hobot`,
-`/usr/hobot/lib`, or the `hobot-dnn` / `hobot-media` conda packages). Therefore:
+BCDL links the D-Robotics **hobot SDK** (`libbpu`, `hbDNN`, `hbUCP`, `hb_vp`,
+media/codec), which exists **only on RDK S100 / S100P / S600 hardware**
+(`/usr/include/hobot`, `/usr/hobot/lib`, or the `hobot-dnn` / `hobot-media` conda
+packages), and **bpurt**, the BPU runtime BCDL and BLLM share, which is built on the board as well
+(`find_package(bpurt)`). Therefore:
 
 - The **C++ library, examples, and the `bcdl_py` module must be built and run on
   an S100 / S100P / S600 board** (aarch64, Ubuntu 22.04, GCC 11, CMake ≥ 3.22).
@@ -42,13 +44,13 @@ The board's Python environment is conda-managed (the `bcdl` env).
 ```
 include/bcdl/, src/   library: core / backend / preproc / media / tasks / tracks / pipeline
   core/        SysMem · Task · Status · MemPool        (libhbucp -> hbUCP*)
-  backend/     Engine, output readers                  (libdnn  -> hbDNN*)
+  backend/     Engine, output readers                  (bpurt -> libbpu; libdnn -> hbDNN* as fallback)
   preproc/     CPU letterbox + BGR->NV12; VP units     (hb_vp)
   media/       JpegCodec (JPU) · VideoCodec H.264/H.265 (VPU)
   tasks/       det · cls · pose · seg · obb · semseg · depth · ocr
   tracks/      ByteTrack multi-object tracker
   pipeline/    sync / async detection · tracking · stereo
-src/cpu_ops/   libbcdl_cpu_ops.so: CPU kernels the hobot runtime loads (see README, build from source)
+src/cpu_ops/   libbcdl_cpu_ops.so: CPU kernels libdnn loads (see README, build from source)
 python/        nanobind bindings (NumPy <-> tensors)
 examples/      standalone C++ programs
 tests/         pytest suite (NumPy decode + on-board end-to-end)

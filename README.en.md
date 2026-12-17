@@ -4,14 +4,14 @@
 [![C++](https://img.shields.io/badge/C%2B%2B-17-00599C.svg)](CMakeLists.txt)
 [![Python](https://img.shields.io/badge/python-3.9%E2%80%933.14-3776AB.svg)](pyproject.toml)
 [![Platform](https://img.shields.io/badge/platform-RDK%20S100%20%2F%20S100P%20%2F%20S600%20(aarch64)-0A7BBB.svg)](#requirements)
-[![Version](https://img.shields.io/badge/version-0.10.0-informational.svg)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-0.11.0-informational.svg)](CHANGELOG.md)
 
 **English** | [简体中文](README.md)
 
 > ### Build a BPU vision or speech application in minutes.
 > One set of C++ and Python APIs across capture → hardware codec → preprocessing →
 > BPU inference → post-processing.
-> **Built on top of the official runtime — not a replacement for it.**
+> **Built on the official SDK and driver — not a replacement for them.**
 
 ```python
 import bcdl, cv2
@@ -105,9 +105,13 @@ does it correctly.
 
 ## Relation to the official SDK
 
-BCDL **does not replace the official SDK, it is built on it**: every bit of
-compute still comes from the D-Robotics hobot runtime (`hbDNN` / `hbUCP` /
-media codec). The difference is the **level of abstraction**:
+BCDL **does not replace the official SDK, it is built on it**: the BPU is driven
+through the board's own driver library (`libbpu`), and the codecs and
+preprocessing units through the D-Robotics hobot SDK (media codec, VPS/GDC,
+`hb_vp`). Models run on **bpurt**, the BPU runtime BCDL and BLLM share, which reads the
+`.hbm` itself and gives the vendor runtime's results byte for byte; the vendor's
+`libdnn` stays for any file bpurt cannot run, and `BCDL_RUNTIME=dnn` selects it
+for everything. The difference is the **level of abstraction**:
 
 | | Official SDK (hbDNN / hbUCP / media codec) | BCDL |
 |---|---|---|
@@ -133,8 +137,10 @@ application in minutes.**
    │  tasks · tracks · pipeline · media · preproc · backend │
    └──────────────────────────────────────────────────────┘
                               ↓
-       D-Robotics hobot SDK (the official runtime, where the capability comes from)
-       hbDNN · hbUCP · media codec · VPS/GDC · hb_vp
+       bpurt — the BPU runtime BCDL and BLLM share (libdnn as the fallback)
+                              ↓
+       D-Robotics hobot SDK (the official driver and media stack)
+       libbpu · hbUCP · media codec · VPS/GDC · hb_vp
                               ↓
               BPU "Nash" · JPU · VPU · GDC
 ```
@@ -143,9 +149,12 @@ The whole S-series compute + media stack is unified on two hobot primitives —
 which is why zero-copy is the default rather than an optimization:
 
 - **`hbUCPSysMem`** — one shared-memory buffer (`phyAddr` + `virAddr`) used alike
-  by BPU tensors, JPU/VPU codec images, and the VP preprocessing units.
-- **`hbUCPTaskHandle_t`** — one task/queue model; BPU inference, JPEG/H.264/H.265
-  codec, and resize/cvtColor all submit & wait through the same `hbUCP` scheduler.
+  by BPU tensors, JPU/VPU codec images, and the VP preprocessing units. bpurt maps
+  these buffers for the BPU where they are, so a decoded frame is a model input
+  without a copy.
+- **`hbUCPTaskHandle_t`** — one task/queue model; JPEG/H.264/H.265 codec and
+  resize/cvtColor submit & wait through the `hbUCP` scheduler, and `bcdl::Task`
+  wraps a bpurt inference the same way.
 
 So **zero-copy across JPU → VP/GDC → BPU → VPU is the default, not an
 optimization.** BCDL is a thin, RAII-clean C++ layer over that fabric plus
@@ -162,7 +171,7 @@ tasks/     det · cls · pose · seg · obb · semseg · depth · mono3d · ocr 
 tracks/    ByteTrack multi-object tracker · ReID appearance embeddings
 pipeline/  sync / async detection · tracking · stereo  (JPU -> VP -> BPU -> CPU/VPU)
 media/     JpegCodec (JPU) · VideoCodec H.264/H.265 (VPU)
-backend/   Engine, output readers          (libdnn  -> hbDNN*)
+backend/   Engine, output readers          (bpurt -> libbpu; libdnn -> hbDNN* as fallback)
 preproc/   CPU letterbox + BGR->NV12 (OpenCV/OpenMP); GDC HW letterbox + dense remap (VPS); VP (hb_vp)
 core/      SysMem · Task · Status · MemPool (libhbucp -> hbUCP*)
 ```
@@ -185,7 +194,7 @@ Prefer a clean, reproducible environment? Create one and pin a version:
 conda create -n bcdl -c https://mirrors.ruis.ai/conda -c conda-forge \
     python=3.12 bcdl
 conda activate bcdl
-# or pin an exact build:   conda install ... "bcdl=0.10.0"
+# or pin an exact build:   conda install ... "bcdl=0.11.0"
 ```
 
 To avoid passing `-c` every time, add the channel to the env (it must sit
@@ -340,9 +349,10 @@ Every task is available at **two levels**: a high-level task class (give it an
 `Engine` + config, get results in one call), or a pure `decode_*` function that
 takes float32 NumPy arrays — **no Engine, no board, no model needed**.
 
-- **Backend** — `Engine` over `hbDNN` (`hbDNNInferV2`); automatic cache discipline
-  (clean before infer, invalidate before read); zero-copy / dequantising output
-  readers.
+- **Backend** — `Engine` over bpurt, the BPU runtime BCDL and BLLM share (`libdnn` for files it
+  cannot run, or with `BCDL_RUNTIME=dnn`; same bytes either way); automatic cache
+  discipline (clean before infer, invalidate before read); decoded frames bound in
+  place (`bind_nv12`); zero-copy / dequantising output readers.
 - **Tasks** (CPU/NEON post-process):
   - **Detection** — anchor-free LTRB multi-scale + DFL heads (YOLO26 / YOLOv8 /
     v5 / v11), per-class NMS.
@@ -590,18 +600,20 @@ Public headers live in [`include/bcdl/`](include/bcdl/); runnable programs in
 ## Requirements
 
 - An **RDK S100 / S100P / S600** board (RDK OS, aarch64); its system image ships the
-  D-Robotics hobot SDK (`/usr/include/hobot`, `/usr/hobot/lib`: `libdnn`, `libhbucp`,
-  `libhbvp`). BCDL's
+  D-Robotics hobot SDK (`/usr/include/hobot`, `/usr/hobot/lib`: `libbpu`, `libdnn`,
+  `libhbucp`, `libhbvp`). BCDL's
   source is the same across the S-series; a compiled `.hbm` is **march-specific**,
   so run a model built for your target board (see [Models](#models)).
 - CMake ≥ 3.22, GCC 11, Ninja.
+- **bpurt**, the BPU runtime BCDL and BLLM share, a separate shared library: building BCDL needs it
+  installed where CMake finds it (`find_package(bpurt)`, e.g. in the conda env).
 - OpenCV 5 (image ops; guarded by `BCDL_HAVE_OPENCV` with hand-written fallbacks).
 - For the Python module: a Python env with **nanobind** (and NumPy, OpenCV).
 
 ## Build from source
 
 Build on the board in your Python/conda env (needs the system image's hobot SDK
-at `/usr/include/hobot` + `/usr/hobot/lib`):
+at `/usr/include/hobot` + `/usr/hobot/lib`, and bpurt installed in the env):
 
 ```bash
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release

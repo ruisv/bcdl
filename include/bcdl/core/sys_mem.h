@@ -13,6 +13,10 @@ namespace bcdl {
 /// across CPU<->device hand-offs:
 ///   - CPU wrote, device will read  -> cleanCache()      (CACHE_CLEAN)
 ///   - device wrote, CPU will read  -> invalidateCache() (CACHE_INVALIDATE)
+///
+/// A SysMem an Engine still reads (bound with Engine::bindInput()) may be destroyed
+/// before that Engine's next infer(): the memory is then freed when the Engine lets go
+/// of it, not before.
 class SysMem {
  public:
   SysMem() = default;
@@ -35,6 +39,8 @@ class SysMem {
   uint64_t phyAddr() const noexcept { return mem_.phyAddr; }
   uint64_t size() const noexcept { return mem_.memSize; }
   bool valid() const noexcept { return mem_.virAddr != nullptr; }
+  /// Allocated cached (hbUCPMallocCached), so cleanCache() / invalidateCache() matter.
+  bool cached() const noexcept { return cached_; }
 
   /// Raw struct, e.g. to assign into hbDNNTensor.sysMem (shallow copy of addrs).
   hbUCPSysMem& raw() noexcept { return mem_; }

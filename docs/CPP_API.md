@@ -101,6 +101,7 @@ void*    p   = mem.data();      // virtual address
 uint64_t pa  = mem.phyAddr();   // physical address
 mem.cleanCache();               // after CPU writes, before device reads
 mem.invalidateCache();          // after device writes, before CPU reads
+bool c = mem.cached();          // cached=true at construction
 hbUCPSysMem& raw = mem.raw();   // e.g. assign into hbDNNTensor.sysMem
 ```
 
@@ -109,8 +110,9 @@ around CPU⇄device hand-offs; pass `cached=false` for a coherent (slower) buffe
 
 ## Task
 
-`bcdl/core/task.h` — RAII over `hbUCPTaskHandle_t`, the one task handle returned by
-`hbDNNInferV2` and every hbVP op. Move-only.
+`bcdl/core/task.h` — RAII over one unit of device work: an `hbUCPTaskHandle_t`,
+the task handle returned by `hbDNNInferV2` and every hbVP op, or a model run on
+bpurt (Engine makes those). The calls are the same for both. Move-only.
 
 ```cpp
 bcdl::Task t;
@@ -119,6 +121,11 @@ t.submit(/*priority=*/HB_UCP_PRIORITY_LOWEST);
 t.wait(/*timeout_ms=*/0);                       // 0 blocks forever
 // t.release() runs in the destructor
 ```
+
+`priority` is a hobot UCP priority (0..255); a bpurt run maps it the way libdnn
+hands it to the driver (255 and 254 above the rest). A bpurt run takes its time
+limit when it is started — `Engine::infer(timeout_ms)` passes it then — and
+bounds each BPU segment of the model by it; `wait()`'s argument is not used.
 
 ## MemPool
 
@@ -145,26 +152,34 @@ recycled blocks are not zeroed.
 
 ## Runtime info
 
-`bcdl/core/runtime.h` — which hobot runtime the process actually loaded. BCDL
-links against the SDK that ships with the board's OS image rather than bundling
-one; when results differ between boards, this is the first thing to compare.
+`bcdl/core/runtime.h` — which runtimes the process actually loaded. Models run
+on **bpurt**, the BPU runtime BCDL and BLLM share, unless `BCDL_RUNTIME=dnn` is set or bpurt
+cannot run a file; those run on the vendor's **libdnn** (see [Engine](#engine)).
+BCDL links against the SDK that ships with the board's OS image rather than
+bundling one; when results differ between boards, this is the first thing to
+compare.
 
 ```cpp
 bcdl::RuntimeInfo r = bcdl::runtimeInfo();   // safe before any Engine exists
-// r.dnn_version  "3.13.6_(4.7.5 HBRT)"   hbDNNGetVersion()
-// r.ucp_version  "3.13.6"                hbUCPGetVersion()
-// r.soc_name     "D-Robotics RDK S100P V1P0"
-// r.dnn_library  "/usr/hobot/lib/libdnn.so" — anywhere else means another copy
-//                of the SDK is shadowing the board's
-// r.cpu_ops      "on" after a model is loaded, or "off: <why>" — BCDL's CPU kernels
+// r.dnn_version    "3.13.6_(4.7.5 HBRT)"   hbDNNGetVersion()
+// r.ucp_version    "3.13.6"                hbUCPGetVersion()
+// r.soc_name       "D-Robotics RDK S100P V1P0"
+// r.dnn_library    "/usr/hobot/lib/libdnn.so" — anywhere else means another copy
+//                  of the SDK is shadowing the board's
+// r.cpu_ops        "on" after a model is loaded on libdnn, or "off: <why>" — BCDL's
+//                  CPU kernels for libdnn
+// r.bpurt_version  "0.1.0"                bpurt::version() of the library loaded
+// r.bpurt_library  the file libbpurt was loaded from
+// r.bcdl_runtime   BCDL_RUNTIME as Engines read it: "auto", "bpurt" or "dnn"
 ```
 
 | Member | Meaning |
 |---|---|
-| `runtimeInfo()` | `RuntimeInfo` with the five fields above (`dnn_library` is `""` if the linker cannot say) |
-| `enableCpuOps()` | have the runtime use BCDL's CPU kernels (`libbcdl_cpu_ops.so`); takes effect at the first model load of the process |
+| `runtimeInfo()` | `RuntimeInfo` with the eight fields above (a library path is `""` if the linker cannot say) |
+| `enableCpuOps()` | have libdnn use BCDL's CPU kernels (`libbcdl_cpu_ops.so`); takes effect at the first libdnn model load of the process |
 
-`cpu_ops` is about `libbcdl_cpu_ops.so`: faster kernels, with the runtime's
+`cpu_ops` is about `libbcdl_cpu_ops.so`, a plugin for libdnn (bpurt has kernels
+of its own, with the same results): faster kernels, with the runtime's
 results bit for bit, for the operators some graphs leave on the CPU (bilinear
 upsampling, int16 quantize / dequantize, `ScatterND`, `Greater`). BCDL calls
 `enableCpuOps()` before it loads its first model. The hobot runtime picks its
@@ -178,9 +193,23 @@ tested with (anything but HBRT 4.7), it stays off.
 
 ## Engine
 
-`bcdl/backend/engine.h` — loads a compiled `.hbm`, runs BPU inference via
-`hbDNN` + `hbUCP`. Tensor buffers are allocated once at construction and reused;
-cache coherency is internal (`setInput` cleans, `infer` invalidates outputs).
+`bcdl/backend/engine.h` — loads a compiled `.hbm` and runs BPU inference. Tensor
+buffers are allocated once at construction and reused; cache coherency is
+internal (`setInput` / `bindInput` clean, `infer` invalidates outputs).
+
+Two runtimes can run the model, with the same results and the same API:
+
+- **bpurt** (the default) — the BPU runtime BCDL and BLLM share. It reads the `.hbm` itself,
+  runs the graph's CPU operators on its own kernels and drives the BPU through
+  the board's driver library (`libbpu`) alone.
+- **dnn** — the vendor's `libdnn` + `hbUCP`, with BCDL's CPU kernels plugged in.
+
+A file bpurt cannot run (an operator it has no kernel for, say) runs on libdnn,
+and one line on stderr says why. `BCDL_RUNTIME`, read whenever an Engine is
+created, overrides the choice: `dnn` runs every model on libdnn, `bpurt` refuses
+to fall back (the constructor throws), `auto` or unset is the default.
+`runtime()` says which one an Engine got. Tensor properties are libdnn's
+description of each tensor either way.
 
 ```cpp
 bcdl::Engine engine("model.hbm", /*model_name=*/"");   // "" => first model
@@ -199,20 +228,22 @@ std::size_t obytes = engine.outputBytes(0);
 |--------|-------------|
 | `Engine(hbm_path, model_name="")` | Load a model (pick by name if the package holds several). |
 | `modelName()` | Active model name. |
+| `runtime()` | `"bpurt"` or `"dnn"`: the runtime this model runs on. |
 | `static modelNames(hbm_path)` | Every model name packed into the `.hbm`, without building an Engine — what to pass as `model_name`. A `.hbm` is a package; the SigLIP encoders, for one, hold two models. |
 | `numInputs()` / `numOutputs()` | Tensor counts. |
 | `inputName(i)` / `outputName(i)` | Tensor name as compiled (the ONNX name). |
 | `inputShape(i)` / `outputShape(i)` | `std::vector<int>` shape. |
 | `inputType(i)` / `outputType(i)` | `hbDNN` tensor type enum. |
 | `inputProperties(i)` / `outputProperties(i)` | Full `hbDNNTensorProperties` (dtype, quant, stride). |
-| `inputBytes(i)` / `outputBytes(i)` | Allocated device-buffer sizes. |
+| `inputBytes(i)` / `outputBytes(i)` | Size of input `i` in the device layout (`stride[0] * dim[0]`; its buffer is larger when the model declares an aligned size past the last element) / allocated size of output `i`. |
 | `inputPackedBytes(i)` / `outputPackedBytes(i)` | Size of the tensor as a contiguous row-major array — smaller than the device buffer when the model pads a dimension. |
 | `copyOutput(i, dst, bytes)` | Gather output `i` out of its padded device layout into a packed row-major array of `outputPackedBytes(i)` bytes; dtype unchanged (`outputAsFloat()` also dequantizes). |
 | `inputStride(i)` | Resolved byte strides of input `i`, innermost last. |
 | `outputStride(i)` | Resolved byte strides of output `i`. Outputs pad too; `outputAsFloat()` handles it, direct readers must not reshape flat. |
 | `setInput(i, data, bytes)` | Copy host bytes into input `i` and flush. `bytes` must be `inputPackedBytes(i)` (scattered into the device layout) or `inputBytes(i)` (taken as-is); anything else throws. |
 | `inputData(i)` | Read-only view of input `i`'s device buffer, in the device layout. |
-| `infer(timeout_ms=0)` | Run one inference (blocks; invalidates output caches). |
+| `bindInput(i, mem, offset=0, strides={})` | Zero-copy: the next `infer()` reads input `i` from a `SysMem` (from `offset`, with byte `strides` outermost first; empty = `inputStride(i)`) instead of the Engine's buffer — a decoded frame, another model's output. Strides the model fixes are taken as they are; strides given at run time (NV12 planes) must be multiples of 64, and so must the start address. Cleans the range; keeps the memory alive until the run is done. Later runs read the Engine's buffer again (so does `setInput(i, …)`). |
+| `infer(timeout_ms=0)` | Run one inference (blocks; invalidates output caches). `0` waits forever on libdnn; on bpurt a non-zero `timeout_ms` bounds each BPU segment and `0` means 60 s per segment. After a run times out or fails on the BPU, a bpurt Engine cannot run again — create a new one. |
 | `outputData(i)` | Pointer to output `i` after `infer()` (honor the stride). |
 | `static elemSize(tensor_type)` | Byte size of an `hbDNN` tensor element type. |
 
@@ -1454,8 +1485,13 @@ pipe.resetProfile();
 
 `DetectHead::kAuto` resolves from the Engine's output signature at construction.
 Shared helpers (`resolveDetectionConfig`, `requireNv12InputModel`,
-`feedNv12Input`, `preprocBgrToNv12`, `HeadDecoder`) are exposed for custom
-pipelines.
+`feedNv12Input`, `bindNv12Input`, `preprocBgrToNv12`, `HeadDecoder`) are exposed
+for custom pipelines. `bindNv12Input(engine, nv12)` hands the Y and UV planes of
+an NV12 `VpImage` — a JPU/VPU-decoded frame, a letterboxed one — to a 2-input
+model in place (`Engine::bindInput`) and returns `false`, binding nothing, when
+the layout does not allow it (another size, a fused 1-input model, rows not on
+64 bytes); `feedNv12Input` copies. The pipelines bind when they can and copy
+otherwise.
 
 `StageProfile` (shared with `AsyncDetectionPipeline`) breaks the per-frame cost
 into `preproc` (letterbox BGR→NV12, CPU), `infer` (feed + BPU submit/wait), and

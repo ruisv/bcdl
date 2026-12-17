@@ -399,6 +399,11 @@ scripts/fetch_models.sh
 每个 `.hbm` 都为特定的 BPU **march** 编译，所以请运行为你的板子编译的 build —— S100 和
 S100P 共用 Nash march，S600 有为它自己编译的版本。BCDL 运行时本身在整个 S 系列上完全相同。
 
+模型运行在 bpurt（BCDL 与 BLLM 共用的 BPU 运行时）上，输出与厂商的 libdnn 逐字节相同：
+`tests/test_runtime_identity_board_py.py` 对 `models/` 里的每个 `.hbm` 比较两者。bpurt 跑
+不了的模型（有它没有实现的 CPU 算子）会自动改用 libdnn；`Engine.runtime` 说明某个模型用的
+是哪一个。
+
 ## Hugging Face 上的预编译模型
 
 上面大多数**转换**行都以可直接加载的 `.hbm` 形式发布，所以你可以完全跳过工具链 —— 不用

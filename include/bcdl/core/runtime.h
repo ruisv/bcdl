@@ -4,28 +4,36 @@
 
 namespace bcdl {
 
-/// The hobot runtime this process actually loaded.
+/// The runtimes this process actually loaded.
 ///
-/// BCDL does not ship the hobot SDK: it links against the copy that came with
-/// the board's OS image, so the runtime always matches the board's firmware and
-/// BPU. When results look wrong on one board but not another, these fields
-/// say which runtime was in play — in particular `dnn_library`, the file libdnn
-/// was resolved from (normally under /usr/hobot/lib; anything else means another
-/// copy is shadowing the board's).
+/// Models run on bpurt, the BPU runtime BCDL and BLLM share, unless BCDL_RUNTIME=dnn or bpurt
+/// cannot run a file — those run on the vendor's libdnn (Engine::runtime() says
+/// which an Engine uses). BCDL does not ship the hobot SDK: it links against the
+/// copy that came with the board's OS image, so libdnn and the driver library
+/// always match the board's firmware and BPU. When results look wrong on one
+/// board but not another, these fields say what was in play — in particular
+/// `dnn_library`, the file libdnn was resolved from (normally under
+/// /usr/hobot/lib; anything else means another copy is shadowing the board's).
 struct RuntimeInfo {
   std::string dnn_version;  ///< hbDNNGetVersion()
   std::string ucp_version;  ///< hbUCPGetVersion()
   std::string soc_name;     ///< hbUCPGetSocName(), e.g. "D-Robotics RDK S100P V1P0"
   std::string dnn_library;  ///< path libdnn was loaded from ("" if unknown)
-  std::string cpu_ops;      ///< BCDL's CPU kernels: "on", or "off: <why>" (enableCpuOps())
+  std::string cpu_ops;      ///< BCDL's CPU kernels for libdnn: "on", or "off: <why>" (enableCpuOps())
+  std::string bpurt_version;  ///< bpurt::version() of the libbpurt loaded, e.g. "0.1.0"
+  std::string bpurt_library;  ///< path libbpurt was loaded from ("" if unknown)
+  /// BCDL_RUNTIME as new Engines read it: "auto" (bpurt, libdnn for the files it
+  /// refuses — the default), "bpurt" (no fallback), "dnn", or "invalid: <value>".
+  std::string bcdl_runtime;
 };
 
 /// Query the loaded hobot runtime. Cheap; safe to call before any Engine exists.
 RuntimeInfo runtimeInfo();
 
-/// Use BCDL's own kernels for the operators a graph leaves on the CPU.
+/// Use BCDL's own kernels for the operators a graph leaves on the CPU, in models that run
+/// on libdnn (bpurt has kernels of its own, with the same results).
 ///
-/// Some compiled models run part of the graph on the CPU, and the runtime does that on
+/// Some compiled models run part of the graph on the CPU, and libdnn does that on
 /// one core: LingBot depth refinement spends 40% of a frame upsampling, the PointPillars
 /// voxel encoder and backbone over 90% converting and scattering. BCDL's kernels give the
 /// same results bit for bit, faster and on more than one core. BCDL calls this before it

@@ -92,6 +92,7 @@ void*    p   = mem.data();      // 虚拟地址
 uint64_t pa  = mem.phyAddr();   // 物理地址
 mem.cleanCache();               // CPU 写完之后、设备读之前
 mem.invalidateCache();          // 设备写完之后、CPU 读之前
+bool c = mem.cached();          // 构造时 cached=true
 hbUCPSysMem& raw = mem.raw();   // 例如赋给 hbDNNTensor.sysMem
 ```
 
@@ -100,8 +101,9 @@ hbUCPSysMem& raw = mem.raw();   // 例如赋给 hbDNNTensor.sysMem
 
 ## Task
 
-`bcdl/core/task.h` —— 对 `hbUCPTaskHandle_t` 的 RAII 封装。它就是 `hbDNNInferV2`
-与每个 hbVP 算子返回的那个唯一任务句柄。Move-only。
+`bcdl/core/task.h` —— 对一份设备工作的 RAII 封装：`hbUCPTaskHandle_t`（`hbDNNInferV2`
+与每个 hbVP 算子返回的那个任务句柄），或者一次在 bpurt 上的模型运行（由 Engine 创建）。
+两者的调用方式相同。Move-only。
 
 ```cpp
 bcdl::Task t;
@@ -110,6 +112,10 @@ t.submit(/*priority=*/HB_UCP_PRIORITY_LOWEST);
 t.wait(/*timeout_ms=*/0);                       // 0 表示一直阻塞
 // t.release() 在析构里执行
 ```
+
+`priority` 是 hobot UCP 优先级（0..255）；bpurt 运行按 libdnn 交给驱动的方式映射
+（255、254 高于其余）。bpurt 运行在启动时就拿到时间上限（`Engine::infer(timeout_ms)` 在那时
+传入），用它限制模型的每个 BPU 段；`wait()` 的参数对它不起作用。
 
 ## MemPool
 
@@ -136,25 +142,31 @@ pool.clear();                          // 释放所有未被租用的块
 
 ## 运行时信息
 
-`bcdl/core/runtime.h` —— 当前进程实际加载的是哪一份 hobot 运行时。BCDL 链接的是
-板子系统镜像自带的 SDK，不自带一份；不同板子上结果不一致时，先比较这个。
+`bcdl/core/runtime.h` —— 当前进程实际加载了哪些运行时。模型默认在 **bpurt**（BCDL
+自己的 BPU 运行时）上运行；设置了 `BCDL_RUNTIME=dnn`、或者 bpurt 跑不了的文件，在厂商的
+**libdnn** 上运行（见 [Engine](#engine)）。BCDL 链接的是板子系统镜像自带的 SDK，不自带
+一份；不同板子上结果不一致时，先比较这个。
 
 ```cpp
 bcdl::RuntimeInfo r = bcdl::runtimeInfo();   // 可以在任何 Engine 之前调用
-// r.dnn_version  "3.13.6_(4.7.5 HBRT)"   hbDNNGetVersion()
-// r.ucp_version  "3.13.6"                hbUCPGetVersion()
-// r.soc_name     "D-Robotics RDK S100P V1P0"
-// r.dnn_library  "/usr/hobot/lib/libdnn.so" —— 在别处说明有另一份 SDK
-//                挡住了板上的那份
-// r.cpu_ops      加载模型之后是 "on"，否则是 "off: <原因>" —— BCDL 的 CPU 算子
+// r.dnn_version    "3.13.6_(4.7.5 HBRT)"   hbDNNGetVersion()
+// r.ucp_version    "3.13.6"                hbUCPGetVersion()
+// r.soc_name       "D-Robotics RDK S100P V1P0"
+// r.dnn_library    "/usr/hobot/lib/libdnn.so" —— 在别处说明有另一份 SDK
+//                  挡住了板上的那份
+// r.cpu_ops        在 libdnn 上加载模型之后是 "on"，否则是 "off: <原因>" —— BCDL 给
+//                  libdnn 的 CPU 算子
+// r.bpurt_version  "0.1.0"                实际加载的 libbpurt 的 bpurt::version()
+// r.bpurt_library  libbpurt 是从哪个文件加载的
+// r.bcdl_runtime   Engine 读到的 BCDL_RUNTIME："auto"、"bpurt" 或 "dnn"
 ```
 
 | 成员 | 含义 |
 |---|---|
-| `runtimeInfo()` | 返回带上述五个字段的 `RuntimeInfo`（链接器给不出路径时 `dnn_library` 为 `""`） |
-| `enableCpuOps()` | 让运行时从本进程第一次加载模型起改用 BCDL 的 CPU 算子（`libbcdl_cpu_ops.so`） |
+| `runtimeInfo()` | 返回带上述八个字段的 `RuntimeInfo`（链接器给不出路径时对应字段为 `""`） |
+| `enableCpuOps()` | 让 libdnn 从本进程第一次在 libdnn 上加载模型起改用 BCDL 的 CPU 算子（`libbcdl_cpu_ops.so`） |
 
-`cpu_ops` 说的是 `libbcdl_cpu_ops.so`：为某些图留在 CPU 上的算子（双线性上采样、
+`cpu_ops` 说的是 `libbcdl_cpu_ops.so`，它是 libdnn 的插件（bpurt 有自己的算子，结果相同）：为某些图留在 CPU 上的算子（双线性上采样、
 int16 量化 / 反量化、`ScatterND`、`Greater`）提供的更快实现，结果与运行时自己的
 逐位相同。BCDL 在加载第一个模型之前会调用 `enableCpuOps()`。hobot 运行时每个进程只在
 第一次加载模型时装载一次算子，所以如果程序里另一个库先加载模型，要在它之前调用。
@@ -165,9 +177,20 @@ CPU 核数。在没有测试过的 hobot 运行时上（HBRT 4.7 以外）它不
 
 ## Engine
 
-`bcdl/backend/engine.h` —— 加载编译好的 `.hbm`，通过 `hbDNN` + `hbUCP` 执行
-BPU 推理。张量缓冲在构造时一次性分配并复用；缓存一致性由内部处理
-（`setInput` 负责 clean，`infer` 负责 invalidate 输出）。
+`bcdl/backend/engine.h` —— 加载编译好的 `.hbm`，执行 BPU 推理。张量缓冲在构造时一次性
+分配并复用；缓存一致性由内部处理（`setInput` / `bindInput` 负责 clean，`infer` 负责
+invalidate 输出）。
+
+模型可以在两个运行时上跑，结果相同，API 相同：
+
+- **bpurt**（默认）—— BCDL 与 BLLM 共用的 BPU 运行时。它自己解析 `.hbm`，用自己的算子跑图里的
+  CPU 算子，只通过板子的驱动库（`libbpu`）驱动 BPU。
+- **dnn** —— 厂商的 `libdnn` + `hbUCP`，挂上 BCDL 的 CPU 算子。
+
+bpurt 跑不了的文件（比如有它没有实现的算子）改在 libdnn 上运行，并在 stderr 打一行原因。
+每次创建 Engine 时读取的 `BCDL_RUNTIME` 可以覆盖这个选择：`dnn` 让所有模型都走 libdnn，
+`bpurt` 不允许回退（构造函数抛异常），`auto` 或不设置即默认行为。`runtime()` 说明某个
+Engine 用的是哪一个。无论哪个运行时，张量属性都是 libdnn 对该张量的描述。
 
 ```cpp
 bcdl::Engine engine("model.hbm", /*model_name=*/"");   // "" => 取第一个模型
@@ -186,20 +209,22 @@ std::size_t obytes = engine.outputBytes(0);
 |--------|-------------|
 | `Engine(hbm_path, model_name="")` | 加载模型（包里有多个时按名字挑）。 |
 | `modelName()` | 当前模型名。 |
+| `runtime()` | `"bpurt"` 或 `"dnn"`：这个模型在哪个运行时上跑。 |
 | `static modelNames(hbm_path)` | 列出 `.hbm` 包里的全部模型名，不用先构造 Engine —— 也就是 `model_name` 该传什么。`.hbm` 是一个包，比如 SigLIP 编码器里就装了两个模型。 |
 | `numInputs()` / `numOutputs()` | 张量个数。 |
 | `inputName(i)` / `outputName(i)` | 编译进模型的张量名（即 ONNX 里的名字）。 |
 | `inputShape(i)` / `outputShape(i)` | `std::vector<int>` 形状。 |
 | `inputType(i)` / `outputType(i)` | `hbDNN` 张量类型枚举。 |
 | `inputProperties(i)` / `outputProperties(i)` | 完整的 `hbDNNTensorProperties`（dtype、量化、stride）。 |
-| `inputBytes(i)` / `outputBytes(i)` | 分配到的设备缓冲大小。 |
+| `inputBytes(i)` / `outputBytes(i)` | 输入 `i` 按设备 layout 的大小（`stride[0] * dim[0]`；模型声明的对齐大小超过最后一个元素时，缓冲会更大）/ 输出 `i` 分配到的大小。 |
 | `inputPackedBytes(i)` / `outputPackedBytes(i)` | 该张量作为连续行主序数组的大小 —— 模型对某一维补齐时会小于设备缓冲。 |
 | `copyOutput(i, dst, bytes)` | 把输出 `i` 从补齐后的设备 layout 收拢成 `outputPackedBytes(i)` 字节的连续行主序数组；dtype 不变（`outputAsFloat()` 还会做反量化）。 |
 | `inputStride(i)` | 输入 `i` 解析后的字节 stride，最内层在最后。 |
 | `outputStride(i)` | 输出 `i` 的字节 stride。输出同样会补齐；`outputAsFloat()` 会处理好，直接读原始指针的代码**不能**摊平 reshape。 |
 | `setInput(i, data, bytes)` | 把 host 字节拷进输入 `i` 并刷缓存。`bytes` 必须等于 `inputPackedBytes(i)`（按设备 layout 散布写入）或 `inputBytes(i)`（原样拷贝）；其他值一律抛异常。 |
 | `inputData(i)` | 输入 `i` 设备缓冲的只读视图，按设备 layout。 |
-| `infer(timeout_ms=0)` | 执行一次推理（阻塞；并 invalidate 输出缓存）。 |
+| `bindInput(i, mem, offset=0, strides={})` | 零拷贝：下一次 `infer()` 直接从一块 `SysMem` 读输入 `i`（从 `offset` 起，字节 `strides` 由外到内；为空即 `inputStride(i)`），不再从 Engine 自己的缓冲读 —— 比如解码出的帧、另一个模型的输出。模型固定的 stride 按原样接受；运行时给定的 stride（NV12 平面）必须是 64 的倍数，起始地址也是。会 clean 这段内存，并在运行结束前保持它存活。之后的运行重新读 Engine 自己的缓冲（`setInput(i, …)` 也会恢复）。 |
+| `infer(timeout_ms=0)` | 执行一次推理（阻塞；并 invalidate 输出缓存）。libdnn 上 `0` 表示一直等；bpurt 上非零的 `timeout_ms` 限制每个 BPU 段，`0` 表示每段 60 秒。bpurt 上一次运行在 BPU 上超时或失败之后，这个 Engine 不能再运行，需要重新创建。 |
 | `outputData(i)` | `infer()` 之后输出 `i` 的指针（注意 stride）。 |
 | `static elemSize(tensor_type)` | 某个 `hbDNN` 张量元素类型的字节大小。 |
 
@@ -1327,8 +1352,12 @@ pipe.resetProfile();
 ```
 
 `DetectHead::kAuto` 在构造时根据 Engine 的输出签名解析。共享辅助
-（`resolveDetectionConfig`、`requireNv12InputModel`、`feedNv12Input`、
+（`resolveDetectionConfig`、`requireNv12InputModel`、`feedNv12Input`、`bindNv12Input`、
 `preprocBgrToNv12`、`HeadDecoder`）也对外暴露，方便自定义流水线。
+`bindNv12Input(engine, nv12)` 把 NV12 `VpImage`（JPU/VPU 解码出的帧、letterbox 之后的帧）
+的 Y、UV 平面原地交给双输入模型（`Engine::bindInput`）；布局不允许时（尺寸不同、单输入
+融合模型、行不在 64 字节边界上）返回 `false`，什么也不绑定；`feedNv12Input` 则是拷贝。
+流水线能绑定就绑定，否则拷贝。
 
 `StageProfile`（与 `AsyncDetectionPipeline` 共用）把每帧成本拆成 `preproc`
 （letterbox BGR→NV12，CPU）、`infer`（喂入 + BPU 提交/等待）、`postproc`

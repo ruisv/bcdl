@@ -5,6 +5,7 @@
 #include <cstring>
 #include <memory>
 #include <utility>
+#include <vector>
 
 #include "bcdl/backend/engine.h"
 #include "bcdl/core/status.h"
@@ -87,6 +88,45 @@ void feedNv12Input(Engine& engine, const VpImage& nv12) {
   }
 }
 
+bool bindNv12Input(Engine& engine, const VpImage& nv12) {
+  if (!nv12.valid() || nv12.format() != HB_VP_IMAGE_FORMAT_NV12 || engine.numInputs() != 2 ||
+      engine.inputType(0) != HB_DNN_TENSOR_TYPE_U8 ||
+      engine.inputType(1) != HB_DNN_TENSOR_TYPE_U8) {
+    return false;
+  }
+  const int64_t w = nv12.width(), h = nv12.height();
+  if (engine.inputShape(0) != std::vector<int>{1, static_cast<int>(h), static_cast<int>(w), 1} ||
+      engine.inputShape(1) !=
+          std::vector<int>{1, static_cast<int>(h / 2), static_cast<int>(w / 2), 2}) {
+    return false;
+  }
+  // The pixels must be laid out the way the model reads a plane: bytes next to each
+  // other, rows (and the plane start) on 64-byte boundaries.
+  const std::vector<int64_t> y_own = engine.inputStride(0), uv_own = engine.inputStride(1);
+  if (y_own[2] != 1 || y_own[3] != 1 || uv_own[2] != 2 || uv_own[3] != 1) return false;
+  const hbVPImage& r = nv12.raw();
+  const int64_t ys = r.stride, uvs = r.uvStride;
+  const auto* base = static_cast<const uint8_t*>(nv12.mem().data());
+  const auto* y = static_cast<const uint8_t*>(r.dataVirAddr);
+  const auto* uv = static_cast<const uint8_t*>(r.uvVirAddr);
+  if (y == nullptr || uv == nullptr || y < base || uv < base) return false;
+  const uint64_t y_off = static_cast<uint64_t>(y - base);
+  const uint64_t uv_off = static_cast<uint64_t>(uv - base);
+  const uint64_t pa = nv12.mem().phyAddr();
+  if (ys % 64 != 0 || uvs % 64 != 0 || (pa + y_off) % 64 != 0 || (pa + uv_off) % 64 != 0) {
+    return false;
+  }
+  try {
+    engine.bindInput(0, nv12.mem(), y_off, {ys * h, ys, 1, 1});
+    engine.bindInput(1, nv12.mem(), uv_off, {uvs * (h / 2), uvs, 2, 1});
+  } catch (const Error&) {
+    // A model whose plane strides are fixed: feedNv12Input() then copies, and its
+    // setInput() calls undo whatever was bound here.
+    return false;
+  }
+  return true;
+}
+
 LetterboxInfo preprocBgrToNv12(VpImage& src, VpImage& lbBgr, VpImage& nv12Dst,
                                const uint8_t* bgr, int width, int height,
                                uint8_t pad_value) {
@@ -158,8 +198,9 @@ std::vector<Detection> DetectionPipeline::process(const uint8_t* bgr, int width,
   last_lb_ = preprocBgrToNv12(src_, lb_bgr_, nv12_, bgr, width, height, cfg_.pad_value);
   auto t1 = Clock::now();
 
-  // Feed + synchronous infer (submit + wait + invalidate output caches inside Engine).
-  feedNv12Input(engine_, nv12_);
+  // Feed (in place when the model can read the frame there) + synchronous infer
+  // (submit + wait + invalidate output caches inside Engine).
+  if (!bindNv12Input(engine_, nv12_)) feedNv12Input(engine_, nv12_);
   engine_.infer();
   auto t2 = Clock::now();
 

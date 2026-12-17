@@ -85,12 +85,28 @@ python -c "import bcdl; print(bcdl.__version__)"
 - **`runtime_info()`** 返回进程加载的 hobot 运行时：`dnn_version`、`ucp_version`、
   `soc_name`、`dnn_library` —— libdnn 实际加载自哪个文件，正常应在
   `/usr/hobot/lib` 下。在别处说明有另一份 SDK 挡住了板上的那份；提交 bug 时请附上它。
-  `cpu_ops` 说明是否用上了 BCDL 自己的 CPU 算子：加载模型之后是 `"on"`，否则是
-  `"off: <原因>"`（见下文）。
+  `cpu_ops` 说明 libdnn 上是否用上了 BCDL 自己的 CPU 算子：在 libdnn 上加载模型之后是
+  `"on"`，否则是 `"off: <原因>"`（见下文）。`bpurt_version` 与 `bpurt_library` 是
+  实际加载的 bpurt 的版本和文件，`bcdl_runtime` 是 `BCDL_RUNTIME` 的设置（见下文）。
+
+### 运行时
+
+模型运行在 **bpurt** 上 —— BCDL 与 BLLM 共用的 BPU 运行时：它自己解析 `.hbm`，用自己的算子跑图里
+的 CPU 算子，只通过板子的驱动库驱动 BPU，结果与厂商运行时逐字节相同。厂商的 **libdnn**
+仍然保留：bpurt 跑不了的文件（比如有它没有实现的算子）在 libdnn 上运行，并在 stderr 打一行
+原因。`Engine.runtime` 说明某个模型用的是哪一个。每次创建 `Engine` 时读取的
+`BCDL_RUNTIME` 可以覆盖这个选择：
+
+| `BCDL_RUNTIME` | 作用 |
+|---|---|
+| 不设置、`auto` | bpurt；它拒绝的文件走 libdnn |
+| `dnn` | 所有模型都走 libdnn |
+| `bpurt` | 只用 bpurt：它拒绝的文件直接报错，不回退 |
 
 ### CPU 算子
 
-有些编译好的模型会把一部分算子留在 CPU 上，hobot 运行时只用一个核来算它们。BCDL
+这些算子用于在 libdnn 上运行的模型。有些编译好的模型会把一部分算子留在 CPU 上，libdnn
+只用一个核来算它们。BCDL
 为其中最费时的几种带了更快的实现——双线性上采样（`Resize2dBilinearNHWC`）、int16
 量化与反量化、`ScatterND`、`Greater`——并让运行时改用它们。结果与运行时自己的算子
 逐位相同，变的只有耗时。RDK S100P 上，只计推理：
@@ -109,13 +125,14 @@ hobot 运行时上（HBRT 4.7 以外的版本；S100 / S100P / S600 的系统镜
 | 变量 | 作用 |
 |---|---|
 | `BCDL_CPU_OPS=0` | 用运行时自己的算子 |
-| `BCDL_CPU_OPS_THREADS=n` | 每个算子用几个 CPU 核（默认 2，12 核及以上的板子是 4；`1` 最省 CPU 时间） |
+| `BCDL_CPU_OPS_THREADS=n` | 每个算子用几个 CPU 核（默认 2，12 核及以上的板子是 4；`1` 最省 CPU 时间）。bpurt 也读取它，在创建 `Engine` 时。 |
 
 运行时每个进程只在第一次加载模型时装载一次算子。如果程序里还要通过别的库加载模型，
 请在加载任何模型之前先 `import bcdl`。BLLM 也用同样的方式装自己的算子，两者谁先
 import 都可以。
 
 ```python
+>>> os.environ["BCDL_RUNTIME"] = "dnn"      # 这些算子是 libdnn 的
 >>> e = bcdl.Engine("models/pointpillars_vfe.hbm"); bcdl.runtime_info()["cpu_ops"]
 'on'
 ```
@@ -144,17 +161,19 @@ outs = engine.infer([x])                     # outs[i] 已 reshape 成 output_sh
 | `Engine(hbm_path, model_name="")` | 加载模型。`.hbm` 里打包了多个模型时，用 `model_name` 选其中一个；默认取第一个。 |
 | `Engine.model_names(hbm_path) -> list[str]` | 静态方法：列出 `.hbm` 里打包的全部模型名，不加载模型。 |
 | `model_name -> str` | 当前模型名。 |
+| `runtime -> str` | `"bpurt"` 或 `"dnn"`：这个模型在哪个运行时上跑（见[运行时](#运行时)）。 |
 | `num_inputs / num_outputs -> int` | 张量个数。 |
 | `input_name(i) / output_name(i) -> str` | 编译进模型的张量名（即 ONNX 里的名字）。 |
 | `input_shape(i) / output_shape(i) -> list[int]` | 张量形状。 |
-| `input_bytes(i) -> int` | 输入 `i` 分配到的设备缓冲大小（已按 BPU stride 对齐）。 |
+| `input_bytes(i) -> int` | 输入 `i` 按设备 layout 的大小（已按 BPU stride 对齐）。 |
 | `input_packed_bytes(i) -> int` | 输入 `i` 作为连续行主序数组的大小。模型对某一维做了补齐时会小于 `input_bytes(i)`。 |
 | `input_stride(i) -> list[int]` | 输入 `i` 解析后的字节 stride，最内层在最后。 |
 | `output_stride(i) -> list[int]` | 输出 `i` 的字节 stride。**输出同样会补齐** —— 把原始缓冲直接摊平 reshape 会把张量剪切错位。 |
 | `output_packed_bytes(i) -> int` | 输出 `i` 作为连续行主序数组的大小。模型对某一维做了补齐时会小于设备缓冲。 |
 | `output_packed(i) -> bytes` | 把输出 `i` 收拢成符合其声明形状与 dtype 的连续行主序数组：去掉补齐，量化值原样保留。`infer()` 返回的已经是它；这个接口留给自己驱动 Engine 的调用方。 |
 | `input_dtype(i) / output_dtype(i) -> str` | NumPy dtype 字符串（如 `"float32"`、`"float16"`、`"int8"`）。 |
-| `infer(inputs, timeout_ms=0) -> list[np.ndarray]` | 把输入拷进设备缓冲、执行、每个输出返回一个数组。`timeout_ms=0` 表示阻塞。 |
+| `infer(inputs, timeout_ms=0) -> list[np.ndarray]` | 把输入拷进设备缓冲、执行、每个输出返回一个数组。`timeout_ms=0` 表示阻塞；bpurt 上非零的 `timeout_ms` 限制每个 BPU 段，`0` 表示每段 60 秒（在那里超时之后需重新创建 `Engine`）。 |
+| `bind_nv12(image) -> bool` | 让下一次 `infer([])` 直接读一个 NV12 `VpImage` —— JPU/VPU 解码出的帧不经拷贝交给 BPU。布局不允许时（帧尺寸与模型不同、单输入融合模型、行不在 64 字节边界上）返回 `False`、什么也不绑定，这时把像素传给 `infer()`。之后的推理重新读 Engine 自己的缓冲。 |
 
 > **补齐的输出已经替你收拢过了。** 即使模型对某一维做了补齐，`infer()` 返回的也是
 > 连续行主序数组（ViTPose 的 `[1,133,64,48]` 热图每行 192 字节有效、stride 256）。

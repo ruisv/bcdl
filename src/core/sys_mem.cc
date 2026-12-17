@@ -3,6 +3,7 @@
 #include <utility>
 
 #include "bcdl/core/status.h"
+#include "core/sys_mem_pins.h"
 
 namespace bcdl {
 
@@ -44,8 +45,9 @@ void SysMem::invalidateCache() const {
 
 void SysMem::release() noexcept {
   if (mem_.virAddr) {
-    // best-effort free; never throw from a destructor
-    hbUCPFree(&mem_);
+    // A runtime still using the allocation frees it when it lets go; otherwise free it
+    // now (best effort: never throw from a destructor).
+    if (!detail::handOffPinnedFree(mem_)) hbUCPFree(&mem_);
     mem_ = hbUCPSysMem{};
   }
 }

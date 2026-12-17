@@ -6,6 +6,10 @@ ScatterND and a Greater — and the hobot runtime runs them on one core. BCDL br
 kernels for them. They are only allowed to change the time: every one must give the
 runtime's result bit for bit.
 
+They are a libdnn plugin, so the models here run on libdnn (BCDL_RUNTIME=dnn); bpurt,
+the default runtime, has kernels of its own (tests/test_runtime_identity_board_py.py
+holds it to the same bytes).
+
 The runtime picks its kernels up once per process, at the first model load, so each case
 here is a process of its own. What has to hold:
 
@@ -38,7 +42,7 @@ import numpy as np
 import pytest
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
-_ENV_KEYS = ("HB_NN_CUSTOM_LIB_PATH", "BCDL_CPU_OPS", "BCDL_CPU_OPS_LIB")
+_ENV_KEYS = ("HB_NN_CUSTOM_LIB_PATH", "BCDL_CPU_OPS", "BCDL_CPU_OPS_LIB", "BCDL_RUNTIME")
 
 # The child: load every model that has CPU operators, run it on real inputs, save each raw
 # output and the task results, time the inference. Runs as a script, so imports here only.
@@ -127,6 +131,7 @@ def _child(out_path, reps):
 
 def _env(**extra):
     e = {k: v for k, v in os.environ.items() if k not in _ENV_KEYS}
+    e["BCDL_RUNTIME"] = "dnn"   # the plugin is libdnn's
     e.update(extra)
     return e
 

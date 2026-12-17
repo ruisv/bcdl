@@ -136,16 +136,26 @@ NB_MODULE(bcdl_py, m) {
         d["soc_name"] = r.soc_name;
         d["dnn_library"] = r.dnn_library;
         d["cpu_ops"] = r.cpu_ops;
+        d["bpurt_version"] = r.bpurt_version;
+        d["bpurt_library"] = r.bpurt_library;
+        d["bcdl_runtime"] = r.bcdl_runtime;
         return d;
       },
-      "The hobot runtime this process loaded: dnn_version, ucp_version, "
-      "soc_name, dnn_library (the file libdnn was resolved from; normally "
-      "under /usr/hobot/lib) and cpu_ops (\"on\", or \"off: <why>\").");
+      "The runtimes this process loaded: dnn_version, ucp_version, soc_name, "
+      "dnn_library (the file libdnn was resolved from; normally under "
+      "/usr/hobot/lib), cpu_ops (\"on\", or \"off: <why>\"), bpurt_version and "
+      "bpurt_library (the version and file of the BPU runtime BCDL and BLLM share "
+      "that was loaded) and bcdl_runtime (BCDL_RUNTIME as Engines read it: auto, "
+      "bpurt or dnn).");
 
   nb::class_<bcdl::Engine>(m, "Engine")
       .def(nb::init<const std::string&, const std::string&>(), "hbm_path"_a,
            "model_name"_a = "")
       .def_prop_ro("model_name", &bcdl::Engine::modelName)
+      .def_prop_ro("runtime", &bcdl::Engine::runtime,
+                   "The runtime this model runs on: \"bpurt\" (BCDL's own, the "
+                   "default) or \"dnn\" (libdnn: BCDL_RUNTIME=dnn, or a file "
+                   "bpurt cannot run).")
       .def_static("model_names", &bcdl::Engine::modelNames, "hbm_path"_a,
                   "List every model name packed into an .hbm (a package may "
                   "hold several — e.g. SigLIP's global-embedding and patch-"
@@ -190,7 +200,18 @@ NB_MODULE(bcdl_py, m) {
             e.setInput(i, arr.data(), arr.nbytes());
           },
           "index"_a, "array"_a)
-      // GIL released: infer() blocks in hbUCPWaitTaskDone for as long as the
+      .def(
+          "bind_nv12",
+          [](bcdl::Engine& e, const bcdl::VpImage& image) {
+            return bcdl::bindNv12Input(e, image);
+          },
+          "image"_a,
+          "Run the next infer() on an NV12 VpImage where it is (a decoded "
+          "frame, say): its Y and UV planes become inputs 0 and 1 without a "
+          "copy. False, binding nothing, when the layout does not allow it (a "
+          "fused 1-input model, another size, rows not on 64 bytes); feed it "
+          "with set_input then.")
+      // GIL released: infer() blocks until the BPU is done, for as long as the
       // model takes (116 ms for depth, 271 ms for SMOKE) and touches nothing
       // Python. Holding it there stalls every other thread in the interpreter.
       .def("infer", &bcdl::Engine::infer, "timeout_ms"_a = 0,

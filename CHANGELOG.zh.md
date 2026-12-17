@@ -13,6 +13,58 @@ BCDL 的所有重要变更都记录在这里。格式遵循
 
 ## [Unreleased]
 
+## [0.11.0] — 2026-12-17
+
+### 新增
+- **模型默认运行在 bpurt —— BCDL 与 BLLM 共用的 BPU 运行时 —— 上。** bpurt 自己解析 `.hbm`，
+  用自己的算子跑图里的 CPU 算子，只通过板子的驱动库（`libbpu`）驱动 BPU。结果与厂商
+  运行时逐字节相同：测试板上全部 55 个 `.hbm` 文件的每个输出 —— 打包了多个模型的文件逐个图、
+  NV12 输入在五种平面布局下、只比有效元素 —— 都等于 `libdnn` 加 BCDL 的 CPU 算子的
+  结果。RDK S100P 上只计推理，背靠背运行的最小值 / 中位数：
+
+  | 模型 | libdnn + CPU 算子 | bpurt |
+  |---|---|---|
+  | `yolo26n_detect` 640×640 | 1.11 / 1.14 ms | **0.97 / 0.98 ms** |
+  | `yolo26s_det` 640×640 | 1.83 / 1.87 ms | **1.69 / 1.70 ms** |
+  | `xfeat` 640×480 | 0.96 / 1.00 ms | **0.86 / 0.88 ms** |
+  | `lingbot_depth_v05_int16` | 894.3 / 894.4 ms | 894.6 / 895.1 ms |
+  | `pointpillars_vfe` | 20.9 / 21.0 ms | **14.0 / 14.2 ms** |
+  | `pointpillars_backbone` | 14.0 / 14.7 ms | **13.7 / 13.8 ms** |
+  | `depth_any`（Depth Anything V2） | 98.3 / 98.4 ms | **98.0 / 98.1 ms** |
+  | `ppocrv5_server_det` 960×960 | 19.7 / 19.8 ms | **19.6 / 19.6 ms** |
+  | `ppocrv5_server_rec` 48×320 | 4.68 / 4.79 ms | **2.79 / 2.82 ms** |
+  | `paraformer_encoder_int16` | 24.6 / 24.7 ms | **24.5 / 24.6 ms** |
+  | `matcha_zh_en_dec_t512_int16` | 7.91 / 7.97 ms | **7.81 / 7.82 ms** |
+  | `vocos_16k_t256_int16` | 1.28 / 1.30 ms | **1.19 / 1.20 ms** |
+  | `silero_vad_16k_int16` | 0.33 / 0.34 ms | **0.20 / 0.21 ms** |
+
+  厂商的 `libdnn` 仍然保留：bpurt 跑不了的文件（比如有它没有实现的算子）在 libdnn 上
+  运行，并在 stderr 打一行原因。`BCDL_RUNTIME=dnn` 让所有模型都走 libdnn；
+  `BCDL_RUNTIME=bpurt` 不允许回退。编译 BCDL 需要单独安装的 bpurt 0.2（`find_package(bpurt 0.2 REQUIRED)`）。
+- **`Engine.runtime`**（C++ 为 `Engine::runtime()`）：`"bpurt"` 或 `"dnn"`。
+  `runtime_info()` 新增 `bpurt_version` 和 `bpurt_library`（实际加载的 bpurt 的版本和
+  文件）以及 `bcdl_runtime`（`BCDL_RUNTIME` 的设置）。`Engine.infer(timeout_ms)` 在 bpurt
+  上同样生效：非零值限制这次运行的每个 BPU 段。
+- **解码出的帧不经拷贝交给 BPU。** `Engine::bindInput(i, mem, offset, strides)` 让下一次
+  `infer()` 直接从一块 `SysMem` 读某个输入；`bindNv12Input(engine, image)`（Python 为
+  `Engine.bind_nv12(image)`）对 NV12 帧的两个平面做同样的事，比如 JPU 或 VPU 解码出的帧。
+  `DetectionPipeline`、`AsyncDetectionPipeline` 和 `AsyncVideoDetectionPipeline` 改为绑定
+  letterbox 之后的帧，不再拷贝。两个运行时都支持；推理读到之前就被释放的帧会保留到读完为止。
+- **`SysMem::cached()`。**
+
+### 变更
+- **构建需要 bpurt**，装在 CMake 找得到的位置（`find_package(bpurt)`）。
+- 模型为某个输入声明的对齐大小超过最后一个元素时（比如一个 `[1]` int32 占 128 字节），
+  这个输入的缓冲按声明的大小分配；`libdnn` 原先可能读出旧缓冲的范围。`inputBytes()`
+  仍然报告布局本身的大小。
+- `bcdl::Task` 也可以持有一次 bpurt 运行；它的构造函数不再是内联的，使用它的代码需要
+  重新编译。
+- `libbcdl_cpu_ops.so` 只属于 libdnn；`BCDL_CPU_OPS_THREADS` 同时设置 bpurt 给模型 CPU
+  算子用的核数。
+
+### 修复
+- `pytest tests/test_engine.py --hbm model.hbm` 能跑了：这个选项以前从没注册过。
+
 ## [0.10.0] — 2026-12-15
 
 ### 新增
@@ -921,7 +973,8 @@ BCDL 的所有重要变更都记录在这里。格式遵循
   （`scripts/fetch_models.sh`）、两层测试套件（不依赖 Engine 的 NumPy 测试 + 板上真实
   模型测试）。
 
-[Unreleased]: https://github.com/ruisv/bcdl/compare/v0.10.0...HEAD
+[Unreleased]: https://github.com/ruisv/bcdl/compare/v0.11.0...HEAD
+[0.11.0]: https://github.com/ruisv/bcdl/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/ruisv/bcdl/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/ruisv/bcdl/compare/v0.8.1...v0.9.0
 [0.8.1]: https://github.com/ruisv/bcdl/compare/v0.8.0...v0.8.1

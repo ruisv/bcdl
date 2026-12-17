@@ -45,7 +45,8 @@ int main(int argc, char** argv) {
   }
   try {
     bcdl::Engine engine(argv[1], argc > 2 ? argv[2] : "");
-    std::printf("model: %s\n", engine.modelName().c_str());
+    std::printf("model: %s  (runtime: %s)\n", engine.modelName().c_str(),
+                engine.runtime().c_str());
 
     for (int i = 0; i < engine.numInputs(); ++i) {
       printTensor("in ", i, engine.inputShape(i), engine.inputType(i),

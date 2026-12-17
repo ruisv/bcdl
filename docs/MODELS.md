@@ -499,6 +499,11 @@ Each `.hbm` is compiled for a specific BPU **march**, so run the build compiled
 for your board — S100 and S100P share the Nash march, S600 is compiled for its
 own. The BCDL runtime itself is identical across the S-series.
 
+Models run on bpurt, the BPU runtime BCDL and BLLM share, which gives the bytes the vendor's
+libdnn gives: `tests/test_runtime_identity_board_py.py` compares the two on every
+`.hbm` in `models/`. A model bpurt cannot run (a CPU operator it has no kernel for)
+goes to libdnn by itself; `Engine.runtime` says which one a model got.
+
 ## Prebuilt models on Hugging Face
 
 Most of the **converted** rows above are published as ready-to-load `.hbm`, so

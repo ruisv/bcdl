@@ -10,7 +10,7 @@ from numpy.typing import NDArray
 
 def runtime_info() -> dict:
     """
-    The hobot runtime this process loaded: dnn_version, ucp_version, soc_name, dnn_library (the file libdnn was resolved from; normally under /usr/hobot/lib) and cpu_ops ("on", or "off: <why>").
+    The runtimes this process loaded: dnn_version, ucp_version, soc_name, dnn_library (the file libdnn was resolved from; normally under /usr/hobot/lib), cpu_ops ("on", or "off: <why>"), bpurt_version and bpurt_library (the version and file of the BPU runtime BCDL and BLLM share that was loaded) and bcdl_runtime (BCDL_RUNTIME as Engines read it: auto, bpurt or dnn).
     """
 
 class Engine:
@@ -18,6 +18,12 @@ class Engine:
 
     @property
     def model_name(self) -> str: ...
+
+    @property
+    def runtime(self) -> str:
+        """
+        The runtime this model runs on: "bpurt" (BCDL's own, the default) or "dnn" (libdnn: BCDL_RUNTIME=dnn, or a file bpurt cannot run).
+        """
 
     @staticmethod
     def model_names(hbm_path: str) -> list[str]:
@@ -64,6 +70,11 @@ class Engine:
     def output_dtype(self, index: int) -> str: ...
 
     def set_input(self, index: int, array: Annotated[NDArray, dict(order='C')]) -> None: ...
+
+    def bind_nv12(self, image: VpImage) -> bool:
+        """
+        Run the next infer() on an NV12 VpImage where it is (a decoded frame, say): its Y and UV planes become inputs 0 and 1 without a copy. False, binding nothing, when the layout does not allow it (a fused 1-input model, another size, rows not on 64 bytes); feed it with set_input then.
+        """
 
     def infer(self, timeout_ms: int = 0) -> None: ...
 

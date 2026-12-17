@@ -14,6 +14,64 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.11.0] — 2026-12-17
+
+### Added
+- **Models run on bpurt, the BPU runtime BCDL and BLLM share, by default.** bpurt reads the `.hbm`
+  itself, runs the graph's CPU operators on its own kernels and drives the BPU through
+  the board's driver library (`libbpu`) alone. Its results are the vendor runtime's,
+  byte for byte: every output of all 55 `.hbm` files on the test board — each graph of
+  a file that packs several, NV12 inputs at five plane layouts, valid elements only —
+  equals what `libdnn` with BCDL's CPU kernels gives. Inference alone, RDK S100P,
+  minimum / median of back-to-back runs:
+
+  | model | libdnn + CPU kernels | bpurt |
+  |---|---|---|
+  | `yolo26n_detect` 640×640 | 1.11 / 1.14 ms | **0.97 / 0.98 ms** |
+  | `yolo26s_det` 640×640 | 1.83 / 1.87 ms | **1.69 / 1.70 ms** |
+  | `xfeat` 640×480 | 0.96 / 1.00 ms | **0.86 / 0.88 ms** |
+  | `lingbot_depth_v05_int16` | 894.3 / 894.4 ms | 894.6 / 895.1 ms |
+  | `pointpillars_vfe` | 20.9 / 21.0 ms | **14.0 / 14.2 ms** |
+  | `pointpillars_backbone` | 14.0 / 14.7 ms | **13.7 / 13.8 ms** |
+  | `depth_any` (Depth Anything V2) | 98.3 / 98.4 ms | **98.0 / 98.1 ms** |
+  | `ppocrv5_server_det` 960×960 | 19.7 / 19.8 ms | **19.6 / 19.6 ms** |
+  | `ppocrv5_server_rec` 48×320 | 4.68 / 4.79 ms | **2.79 / 2.82 ms** |
+  | `paraformer_encoder_int16` | 24.6 / 24.7 ms | **24.5 / 24.6 ms** |
+  | `matcha_zh_en_dec_t512_int16` | 7.91 / 7.97 ms | **7.81 / 7.82 ms** |
+  | `vocos_16k_t256_int16` | 1.28 / 1.30 ms | **1.19 / 1.20 ms** |
+  | `silero_vad_16k_int16` | 0.33 / 0.34 ms | **0.20 / 0.21 ms** |
+
+  The vendor's `libdnn` stays: a file bpurt cannot run — an operator it has no kernel
+  for, say — runs there, and one line on stderr says why. `BCDL_RUNTIME=dnn` runs every
+  model on libdnn; `BCDL_RUNTIME=bpurt` refuses to fall back. Building BCDL needs bpurt 0.2
+  (`find_package(bpurt 0.2 REQUIRED)`), installed on its own.
+- **`Engine.runtime`** (`Engine::runtime()` in C++): `"bpurt"` or `"dnn"`.
+  `runtime_info()` gains `bpurt_version` and `bpurt_library`, the version and the file
+  of the bpurt loaded, and `bcdl_runtime`, the `BCDL_RUNTIME` setting.
+  `Engine.infer(timeout_ms)` holds on bpurt too: a non-zero value bounds each BPU
+  segment of the run.
+- **Decoded frames go to the BPU without a copy.** `Engine::bindInput(i, mem, offset,
+  strides)` makes the next `infer()` read an input from a `SysMem` where it is, and
+  `bindNv12Input(engine, image)` — `Engine.bind_nv12(image)` in Python — does it for
+  the two planes of an NV12 frame, a JPU- or VPU-decoded one for instance.
+  `DetectionPipeline`, `AsyncDetectionPipeline` and `AsyncVideoDetectionPipeline` bind
+  their letterboxed frames instead of copying them. Both runtimes; a frame freed
+  before the inference reads it is kept until it has.
+- **`SysMem::cached()`.**
+
+### Changed
+- **Building needs bpurt**, installed where CMake finds it (`find_package(bpurt)`).
+- An input whose model declares an aligned size past its last element (a `[1]` int32
+  that takes 128 bytes, say) gets a buffer of that size; `libdnn` could read past the
+  old one. `inputBytes()` still reports the size of the layout.
+- `bcdl::Task` can also hold a bpurt run; its constructors are no longer inline, so
+  code that uses it needs rebuilding.
+- `libbcdl_cpu_ops.so` is libdnn's alone; `BCDL_CPU_OPS_THREADS` also sets the cores
+  bpurt gives a model's CPU operators.
+
+### Fixed
+- `pytest tests/test_engine.py --hbm model.hbm` runs: the option was never registered.
+
 ## [0.10.0] — 2026-12-15
 
 ### Added
@@ -1169,7 +1227,8 @@ First tagged release. On-board validated on RDK S100P (79 passed, 1 skipped).
   (`scripts/board_bench.py`), repo-local model dir (`scripts/fetch_models.sh`),
   two-tier test suite (Engine-free NumPy + on-board real-model).
 
-[Unreleased]: https://github.com/ruisv/bcdl/compare/v0.10.0...HEAD
+[Unreleased]: https://github.com/ruisv/bcdl/compare/v0.11.0...HEAD
+[0.11.0]: https://github.com/ruisv/bcdl/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/ruisv/bcdl/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/ruisv/bcdl/compare/v0.8.1...v0.9.0
 [0.8.1]: https://github.com/ruisv/bcdl/compare/v0.8.0...v0.8.1

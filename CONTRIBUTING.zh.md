@@ -22,9 +22,10 @@
 
 ## 唯一的硬约束：在板上构建
 
-BCDL 链接 D-Robotics 的 **hobot SDK**（`hbDNN`、`hbUCP`、`hb_vp`、media/codec），
+BCDL 链接 D-Robotics 的 **hobot SDK**（`libbpu`、`hbDNN`、`hbUCP`、`hb_vp`、media/codec），
 而它**只存在于 RDK S100 / S100P / S600 硬件上**（`/usr/include/hobot`、
-`/usr/hobot/lib`，或 `hobot-dnn` / `hobot-media` conda 包）。因此：
+`/usr/hobot/lib`，或 `hobot-dnn` / `hobot-media` conda 包）；还链接 BCDL 与 BLLM 共用的 BPU 运行时
+**bpurt**，它同样在板上构建（`find_package(bpurt)`）。因此：
 
 - **C++ 库、示例和 `bcdl_py` 模块必须在 S100 / S100P / S600 板上构建和运行**
   （aarch64、Ubuntu 22.04、GCC 11、CMake ≥ 3.22）。
@@ -39,13 +40,13 @@ BCDL 链接 D-Robotics 的 **hobot SDK**（`hbDNN`、`hbUCP`、`hb_vp`、media/c
 ```
 include/bcdl/, src/   库：core / backend / preproc / media / tasks / tracks / pipeline
   core/        SysMem · Task · Status · MemPool        (libhbucp -> hbUCP*)
-  backend/     Engine、输出读取器                      (libdnn  -> hbDNN*)
+  backend/     Engine、输出读取器                      (bpurt -> libbpu；回退 libdnn -> hbDNN*)
   preproc/     CPU letterbox + BGR->NV12；VP 单元      (hb_vp)
   media/       JpegCodec (JPU) · VideoCodec H.264/H.265 (VPU)
   tasks/       det · cls · pose · seg · obb · semseg · depth · ocr
   tracks/      ByteTrack 多目标跟踪器
   pipeline/    同步 / 异步检测 · 跟踪 · 双目
-src/cpu_ops/   libbcdl_cpu_ops.so：由 hobot 运行时加载的 CPU 算子（见 README 的从源码构建）
+src/cpu_ops/   libbcdl_cpu_ops.so：由 libdnn 加载的 CPU 算子（见 README 的从源码构建）
 python/        nanobind 绑定（NumPy <-> 张量）
 examples/      独立的 C++ 程序
 tests/         pytest 测试套件（NumPy 解码 + 板端端到端）

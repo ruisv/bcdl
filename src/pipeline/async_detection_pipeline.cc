@@ -212,7 +212,9 @@ struct AsyncDetectionPipeline::Impl {
     Ready item;
     while (ready.pop(item)) {
       auto a = std::chrono::steady_clock::now();
-      feedNv12Input(engine, slots[item.slot]);
+      // In place when the model can read the slot there; the slot is not reused
+      // before infer() returns.
+      if (!bindNv12Input(engine, slots[item.slot])) feedNv12Input(engine, slots[item.slot]);
       engine.infer();
       auto b = std::chrono::steady_clock::now();
       std::vector<Detection> dets = decoder.postprocess(item.lb);

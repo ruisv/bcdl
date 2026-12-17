@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.18)
-project(bcdl LANGUAGES CXX VERSION 0.10.0)
+project(bcdl LANGUAGES CXX VERSION 0.11.0)
 
 # --- Guard: this project only builds on the aarch64 RDK board ----------------
 if(NOT CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64|arm64")
@@ -43,11 +43,20 @@ else()
   message(STATUS "OpenCV not found — task layer uses hand-written image ops")
 endif()
 
+# bpurt — the BPU runtime BCDL and BLLM share, which Engine runs models on by default (libdnn
+# stays for the files it refuses and for BCDL_RUNTIME=dnn). A shared library that
+# talks to the board's driver library alone; build and install it from its own
+# repository first (it installs a CMake package config).
+find_package(bpurt 0.2 REQUIRED)
+get_target_property(_bpurt_lib bpurt::bpurt LOCATION)
+get_filename_component(BCDL_BPURT_LIB_DIR "${_bpurt_lib}" DIRECTORY)
+message(STATUS "bpurt ${bpurt_VERSION}: ${_bpurt_lib}")
+
 # Runtime rpath for every target: the hobot lib dir we linked from PLUS
 # /usr/hobot/lib (the device platform libs the SDK transitively needs) — both
 # come from HOBOT_RUNTIME_LIB_DIRS. When OpenCV is used, also the conda lib dir
 # that holds opencv's .so AND the newer libstdc++ it needs.
-set(BCDL_RPATH ${HOBOT_RUNTIME_LIB_DIRS})
+set(BCDL_RPATH ${HOBOT_RUNTIME_LIB_DIRS} "${BCDL_BPURT_LIB_DIR}")
 if(OpenCV_FOUND)
   list(APPEND BCDL_RPATH "${BCDL_CONDA_LIB}")
   # conda's OpenCV is built with a newer gcc and needs conda's libstdc++
@@ -70,7 +79,10 @@ add_library(bcdl SHARED
   src/core/mem_pool.cc
   src/core/runtime.cc
   src/core/cpu_ops_loader.cc
+  src/core/sys_mem_pins.cc
   src/backend/engine.cc
+  src/backend/dnn_backend.cc
+  src/backend/bpurt_backend.cc
   src/backend/output_reader.cc
   src/backend/input_writer.cc
   src/preproc/vp_image.cc
@@ -133,6 +145,8 @@ target_include_directories(bcdl PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
 target_link_libraries(bcdl PUBLIC hobot::dnn Threads::Threads)
 # dladdr() for runtimeInfo(); a separate libdl on glibc < 2.34.
 target_link_libraries(bcdl PRIVATE ${CMAKE_DL_LIBS})
+# Private: no public header includes bpurt's.
+target_link_libraries(bcdl PRIVATE bpurt::bpurt)
 if(OpenMP_CXX_FOUND)
   target_link_libraries(bcdl PUBLIC OpenMP::OpenMP_CXX)
 else()
@@ -194,7 +208,8 @@ target_compile_options(bcdl PRIVATE -Wall -Wextra)
 # keep the hobot lib dir + /usr/hobot/lib on the runtime search path.
 set_target_properties(bcdl PROPERTIES
   POSITION_INDEPENDENT_CODE ON
-  BUILD_RPATH "${HOBOT_RUNTIME_LIB_DIRS}" INSTALL_RPATH "${HOBOT_RUNTIME_LIB_DIRS}")
+  BUILD_RPATH "${HOBOT_RUNTIME_LIB_DIRS};${BCDL_BPURT_LIB_DIR}"
+  INSTALL_RPATH "${HOBOT_RUNTIME_LIB_DIRS};${BCDL_BPURT_LIB_DIR}")
 
 # --- CPU kernels (libbcdl_cpu_ops.so) ----------------------------------------
 # Loaded by the hobot runtime, never linked: see src/cpu_ops/plugin.cc. Building it
@@ -316,6 +331,12 @@ if(BCDL_BUILD_EXAMPLES)
   target_link_libraries(async_bench PRIVATE bcdl::bcdl)
   set_target_properties(async_bench PROPERTIES
     BUILD_RPATH "${BCDL_RPATH}" INSTALL_RPATH "${BCDL_RPATH}")
+
+  # tests/test_runtime_identity_board_py.py runs this: one model through Engine on the
+  # runtime BCDL_RUNTIME selects, outputs written for comparison. Not installed.
+  add_executable(runtime_identity tests/runtime_identity.cc)
+  target_link_libraries(runtime_identity PRIVATE bcdl::bcdl)
+  set_target_properties(runtime_identity PROPERTIES BUILD_RPATH "${BCDL_RPATH}")
 
   add_executable(async_check examples/async_check.cc)
   target_link_libraries(async_check PRIVATE bcdl::bcdl)

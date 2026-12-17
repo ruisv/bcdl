@@ -4,13 +4,13 @@
 [![C++](https://img.shields.io/badge/C%2B%2B-17-00599C.svg)](CMakeLists.txt)
 [![Python](https://img.shields.io/badge/python-3.9%E2%80%933.14-3776AB.svg)](pyproject.toml)
 [![Platform](https://img.shields.io/badge/platform-RDK%20S100%20%2F%20S100P%20%2F%20S600%20(aarch64)-0A7BBB.svg)](#运行环境要求)
-[![Version](https://img.shields.io/badge/version-0.10.0-informational.svg)](CHANGELOG.zh.md)
+[![Version](https://img.shields.io/badge/version-0.11.0-informational.svg)](CHANGELOG.zh.md)
 
 [English](README.en.md) | **简体中文**
 
 > ### 几分钟做出一个 BPU 视觉或语音应用。
 > 统一的 C++ / Python API，覆盖取流 → 硬件编解码 → 预处理 → BPU 推理 → 后处理整条链路。
-> **构建在官方运行时之上，不是取代它。**
+> **构建在官方 SDK 与驱动之上，不是取代它们。**
 
 ```python
 import bcdl, cv2
@@ -94,8 +94,11 @@ conda install -c https://mirrors.ruis.ai/conda -c conda-forge bcdl
 
 ## 与官方 SDK 的关系
 
-BCDL **不替代官方 SDK，它构建在官方 SDK 之上**：所有算力仍然来自 D-Robotics 的
-hobot 运行时（`hbDNN` / `hbUCP` / 多媒体编解码）。区别只在**抽象层次**：
+BCDL **不替代官方 SDK，它构建在官方 SDK 之上**：BPU 通过板子自带的驱动库（`libbpu`）
+驱动，编解码与预处理单元通过 D-Robotics hobot SDK（多媒体编解码、VPS/GDC、`hb_vp`）
+使用。模型运行在 **bpurt** 上 —— BCDL 与 BLLM 共用的 BPU 运行时，它自己解析 `.hbm`，结果与厂商
+运行时逐字节相同；bpurt 跑不了的文件仍由厂商的 `libdnn` 运行，`BCDL_RUNTIME=dnn` 则让
+所有模型都走 libdnn。区别只在**抽象层次**：
 
 | | 官方 SDK（hbDNN / hbUCP / media codec） | BCDL |
 |---|---|---|
@@ -120,8 +123,10 @@ hobot 运行时（`hbDNN` / `hbUCP` / 多媒体编解码）。区别只在**抽�
    │  tasks · tracks · pipeline · media · preproc · backend │
    └──────────────────────────────────────────────────────┘
                               ↓
-        D-Robotics hobot SDK（官方运行时，能力的来源）
-        hbDNN · hbUCP · media codec · VPS/GDC · hb_vp
+          bpurt —— BCDL 与 BLLM 共用的 BPU 运行时（回退：libdnn）
+                              ↓
+        D-Robotics hobot SDK（官方驱动与多媒体栈）
+        libbpu · hbUCP · media codec · VPS/GDC · hb_vp
                               ↓
               BPU "Nash" · JPU · VPU · GDC
 ```
@@ -129,9 +134,11 @@ hobot 运行时（`hbDNN` / `hbUCP` / 多媒体编解码）。区别只在**抽�
 整个 S 系列的计算 + 多媒体栈统一在两个 hobot 原语之上，这是零拷贝能成为默认行为的原因：
 
 - **`hbUCPSysMem`** —— 唯一的共享内存缓冲（`phyAddr` + `virAddr`），被 BPU 张量、
-  JPU/VPU 编解码图像以及 VP 预处理单元共用。
-- **`hbUCPTaskHandle_t`** —— 唯一的任务/队列模型；BPU 推理、JPEG/H.264/H.265
-  编解码、resize/cvtColor 全部通过同一个 `hbUCP` 调度器提交与等待。
+  JPU/VPU 编解码图像以及 VP 预处理单元共用。bpurt 把这些缓冲原地映射给 BPU，
+  所以解码出的帧不用拷贝就能当模型输入。
+- **`hbUCPTaskHandle_t`** —— 唯一的任务/队列模型；JPEG/H.264/H.265 编解码、
+  resize/cvtColor 通过 `hbUCP` 调度器提交与等待，`bcdl::Task` 也以同样的方式封装
+  bpurt 上的一次推理。
 
 所以 **JPU → VP/GDC → BPU → VPU 的零拷贝是默认行为，而非额外优化。**
 BCDL 是这套底层结构之上一层薄而 RAII 干净的 C++ 封装，外加可移植的后处理。
@@ -147,7 +154,7 @@ tasks/     det · cls · pose · seg · obb · semseg · depth · mono3d · ocr 
 tracks/    ByteTrack 多目标跟踪 · ReID 外观嵌入
 pipeline/  同步 / 异步检测 · 跟踪 · 双目  (JPU -> VP -> BPU -> CPU/VPU)
 media/     JpegCodec (JPU) · VideoCodec H.264/H.265 (VPU)
-backend/   Engine、输出读取器             (libdnn  -> hbDNN*)
+backend/   Engine、输出读取器             (bpurt -> libbpu；回退 libdnn -> hbDNN*)
 preproc/   CPU letterbox + BGR->NV12（OpenCV/OpenMP）；GDC 硬件 letterbox + 密集重映射 (VPS)；VP (hb_vp)
 core/      SysMem · Task · Status · MemPool (libhbucp -> hbUCP*)
 ```
@@ -170,7 +177,7 @@ python -c "import bcdl; print(bcdl.__version__)"
 conda create -n bcdl -c https://mirrors.ruis.ai/conda -c conda-forge \
     python=3.12 bcdl
 conda activate bcdl
-# 或锁定精确构建：   conda install ... "bcdl=0.10.0"
+# 或锁定精确构建：   conda install ... "bcdl=0.11.0"
 ```
 
 为了避免每次都带 `-c`，可以把该频道加进环境（它必须排在
@@ -309,8 +316,10 @@ Python 侧的最小用法（每个任务一段代码）都在 [`docs/API.zh.md`]
 每个任务都有**两个层次**可用：高层任务类（给 `Engine` + config，一次调用出结果），
 或纯 `decode_*` 函数（吃 float32 NumPy 数组，**不需要 Engine、不需要板子、不需要模型**）。
 
-- **后端** —— `Engine` 封装 `hbDNN`（`hbDNNInferV2`）；自动处理缓存一致性
-  （推理前 clean、读取前 invalidate）；零拷贝 / 反量化的输出读取器。
+- **后端** —— `Engine` 运行在 BCDL 与 BLLM 共用的 BPU 运行时 bpurt 上（它跑不了的文件、或设置
+  `BCDL_RUNTIME=dnn` 时用 `libdnn`，两者结果逐字节相同）；自动处理缓存一致性（推理前
+  clean、读取前 invalidate）；解码出的帧原地交给 BPU（`bind_nv12`）；零拷贝 / 反量化的
+  输出读取器。
 - **任务**（CPU/NEON 后处理）：
   - **检测** —— anchor-free LTRB 多尺度 + DFL 头（YOLO26 / YOLOv8 /
     v5 / v11），分类别 NMS。
@@ -503,18 +512,20 @@ PYTHONPATH=build:python python scripts/board_bench.py --retry-until-clean 3
 ## 运行环境要求
 
 - 一块 **RDK S100 / S100P / S600** 开发板（RDK OS，aarch64），板上的系统镜像自带
-  D-Robotics hobot SDK（`/usr/include/hobot`、`/usr/hobot/lib`：`libdnn`、
+  D-Robotics hobot SDK（`/usr/include/hobot`、`/usr/hobot/lib`：`libbpu`、`libdnn`、
   `libhbucp`、`libhbvp`）。
   BCDL 的源码在整个 S 系列上一致；而编译出的 `.hbm` 是 **march 相关的**，
   所以请运行为你目标板编译的模型（见[模型](#模型)）。
 - CMake ≥ 3.22、GCC 11、Ninja。
+- **bpurt**，BCDL 与 BLLM 共用的 BPU 运行时，是一个独立的共享库：构建 BCDL 时它须安装在 CMake 找得到
+  的位置（`find_package(bpurt)`，比如 conda 环境里）。
 - OpenCV 5（图像操作；由 `BCDL_HAVE_OPENCV` 守卫，并有手写回退实现）。
 - Python 模块所需：带 **nanobind** 的 Python 环境（以及 NumPy、OpenCV）。
 
 ## 从源码构建
 
 在板上、在你的 Python/conda 环境里构建（需要系统镜像里的 hobot SDK：
-`/usr/include/hobot` + `/usr/hobot/lib`）：
+`/usr/include/hobot` + `/usr/hobot/lib`，以及环境里装好的 bpurt）：
 
 ```bash
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release

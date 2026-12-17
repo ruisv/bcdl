@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -9,7 +10,20 @@
 
 namespace bcdl {
 
-/// Loads a compiled `.hbm` model and runs BPU inference through hbDNN + hbUCP.
+namespace detail {
+class EngineBackend;  // the runtime under an Engine (internal)
+}
+
+/// Loads a compiled `.hbm` model and runs BPU inference.
+///
+/// Two runtimes can run the model; everything below is the same for both:
+///   - "bpurt": the BPU runtime BCDL and BLLM share, which reads the .hbm itself and drives the
+///     BPU through the board's driver library alone. The default.
+///   - "dnn": the vendor's libdnn + hbUCP, with BCDL's CPU kernels plugged in.
+/// A file bpurt cannot run (runtime() says which was taken) runs on libdnn, with
+/// one line on stderr giving the reason. The environment variable BCDL_RUNTIME,
+/// read whenever an Engine is created, overrides this: `dnn` runs every model on
+/// libdnn, `bpurt` refuses to fall back (the constructor throws instead).
 ///
 /// Tensor buffers (one SysMem per input/output) are allocated once at
 /// construction from the model's tensor properties, then reused every infer()
@@ -27,6 +41,9 @@ class Engine {
 
   const std::string& modelName() const noexcept { return model_name_; }
 
+  /// The runtime this Engine's model runs on: "bpurt" or "dnn" (see above).
+  const std::string& runtime() const noexcept { return runtime_; }
+
   /// Every model name packed into `hbm_path`, without building an Engine.
   ///
   /// A `.hbm` is a PACKAGE and may hold several models — the official SigLIP
@@ -36,8 +53,8 @@ class Engine {
   /// running `hrt_model_exec model_info` by hand. This is that.
   static std::vector<std::string> modelNames(const std::string& hbm_path);
 
-  int numInputs() const noexcept { return static_cast<int>(inputs_.size()); }
-  int numOutputs() const noexcept { return static_cast<int>(outputs_.size()); }
+  int numInputs() const noexcept { return static_cast<int>(in_props_.size()); }
+  int numOutputs() const noexcept { return static_cast<int>(out_props_.size()); }
 
   /// Tensor names as compiled into the model (the ONNX input/output names).
   std::string inputName(int i) const;
@@ -46,36 +63,39 @@ class Engine {
   // Every index below is range-checked (throws bcdl::Error). These accessors are
   // re-exported straight to Python, where an out-of-range index used to build a
   // bytes object over a garbage pointer and take the interpreter down with it.
+  // The properties are libdnn's description of each tensor, whichever runtime runs it.
   const hbDNNTensorProperties& inputProperties(int i) const {
     checkInput(i);
-    return inputs_[i].properties;
+    return in_props_[i];
   }
   const hbDNNTensorProperties& outputProperties(int i) const {
     checkOutput(i);
-    return outputs_[i].properties;
+    return out_props_[i];
   }
 
   std::vector<int> inputShape(int i) const {
     checkInput(i);
-    return shapeOf(inputs_[i].properties);
+    return shapeOf(in_props_[i]);
   }
   std::vector<int> outputShape(int i) const {
     checkOutput(i);
-    return shapeOf(outputs_[i].properties);
+    return shapeOf(out_props_[i]);
   }
   int inputType(int i) const {
     checkInput(i);
-    return inputs_[i].properties.tensorType;
+    return in_props_[i].tensorType;
   }
   int outputType(int i) const {
     checkOutput(i);
-    return outputs_[i].properties.tensorType;
+    return out_props_[i].tensorType;
   }
 
-  /// Allocated byte size of input[i]'s device buffer (post stride-resolution).
+  /// Byte size of input[i] in the device layout (post stride-resolution):
+  /// stride[0] * dim[0]. The buffer behind it may be larger — some models declare
+  /// an aligned size beyond the last element, and the runtime may read up to it.
   std::size_t inputBytes(int i) const {
     checkInput(i);
-    return input_mem_[i].size();
+    return in_bytes_[i];
   }
 
   /// Byte size of input[i] as a PACKED (contiguous, row-major) host array —
@@ -111,7 +131,30 @@ class Engine {
     return input_mem_[i].data();
   }
 
+  /// Zero-copy input: the next infer() reads input[i] where it already is, in
+  /// `mem` from `offset` on, instead of from the Engine's own buffer — a decoded
+  /// frame, say, or another model's output. Later infer() calls go back to the
+  /// Engine's own buffer unless this is called again; so does setInput(i, ...).
+  ///
+  /// `strides` are byte strides, outermost first (empty: inputStride(i)). The
+  /// innermost one must be the element size and the input must fit in `mem`. An
+  /// input whose strides the model fixes takes only those; one whose strides are
+  /// given at run time (the Y and UV planes of an NV12 model) takes any that are
+  /// multiples of 64 bytes, and `mem.phyAddr() + offset` must be a multiple of 64
+  /// too. Throws Error otherwise.
+  ///
+  /// The CPU caches of the bound range are cleaned here, as setInput() cleans the
+  /// Engine's buffer. Do not write the memory again before infer() returns. The
+  /// Engine keeps the allocation alive until then even if `mem` is destroyed.
+  void bindInput(int i, const SysMem& mem, std::uint64_t offset = 0,
+                 const std::vector<std::int64_t>& strides = {});
+
   /// Submit + wait + invalidate output caches. timeout_ms == 0 blocks forever.
+  /// On bpurt a non-zero timeout_ms bounds each BPU segment of the model (one with
+  /// CPU operators between segments can take longer in all), and 0 means bpurt's
+  /// default of 60 s per segment. A run that timed out or failed on the BPU leaves a
+  /// bpurt Engine unable to run again: every later infer() throws, so create a new
+  /// Engine.
   void infer(int timeout_ms = 0);
 
   /// Output buffer after infer() (cache already invalidated). Note: this is the
@@ -153,15 +196,22 @@ class Engine {
 
   static std::vector<int> shapeOf(const hbDNNTensorProperties& p);
   void allocTensors();
+  std::vector<std::int64_t> ownStrides(int i) const;
+  std::uint64_t requiredBytes(int i, const std::vector<std::int64_t>& strides) const;
 
-  hbDNNPackedHandle_t packed_ = nullptr;
-  hbDNNHandle_t dnn_ = nullptr;
+  std::string runtime_;
   std::string model_name_;
 
-  std::vector<hbDNNTensor> inputs_;
-  std::vector<hbDNNTensor> outputs_;
+  std::vector<hbDNNTensorProperties> in_props_;   // input strides resolved
+  std::vector<std::size_t> in_bytes_;             // inputBytes()
+  std::vector<hbDNNTensorProperties> out_props_;
   std::vector<SysMem> input_mem_;
   std::vector<SysMem> output_mem_;
+  std::vector<unsigned char> bound_;      // bindInput() for the next infer()
+  std::vector<unsigned char> elsewhere_;  // the runtime still reads input i from a caller's memory
+
+  // Last, so it is released first: the runtime refers to the buffers above.
+  std::unique_ptr<detail::EngineBackend> backend_;
 };
 
 }  // namespace bcdl

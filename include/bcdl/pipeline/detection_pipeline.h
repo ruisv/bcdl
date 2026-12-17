@@ -85,6 +85,14 @@ void requireNv12InputModel(Engine& engine);
 /// standard 2-input RDK split layout. (Engine::setInput cleans the cache.)
 void feedNv12Input(Engine& engine, const VpImage& nv12);
 
+/// The zero-copy counterpart: bind the Y and UV planes of `nv12` to a 2-input
+/// NV12 model where they are (Engine::bindInput), for the next infer(). Returns
+/// false, binding nothing, when the frame's layout does not allow it — a fused
+/// 1-input model, a frame size other than the model's, or a row stride that is
+/// not a multiple of 64 bytes; use feedNv12Input() then. The pipelines here do
+/// exactly that, so a frame the model can read in place is never copied.
+bool bindNv12Input(Engine& engine, const VpImage& nv12);
+
 /// Letterbox a BGR frame into `nv12Dst`, reusing the caller-owned `src` and
 /// `lbBgr` scratch buffers (re-allocating `src` only when (width,height) change).
 /// Returns the letterbox geometry. No allocation in steady state.

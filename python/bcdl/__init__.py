@@ -17,21 +17,32 @@ __version__ = bcdl_py.__version__
 
 
 def runtime_info() -> dict[str, str]:
-    """The hobot runtime this process actually loaded.
+    """The runtimes this process actually loaded.
 
-    BCDL links against the hobot SDK that ships with the board's OS image rather
-    than bundling one, so the runtime always matches the board's firmware. Keys:
-    ``dnn_version``, ``ucp_version``, ``soc_name``, ``dnn_library`` -- the file
-    libdnn was resolved from, normally under ``/usr/hobot/lib``. A path anywhere
-    else means another copy of the SDK is shadowing the board's. ``cpu_ops`` is
-    ``"on"`` once a model is loaded with BCDL's CPU kernels in use, else
-    ``"off: <why>"``. Include this dict in bug reports.
+    Models run on bpurt, the BPU runtime BCDL and BLLM share, unless ``BCDL_RUNTIME=dnn`` or
+    bpurt cannot run a file; those run on the vendor's libdnn
+    (:attr:`Engine.runtime` says which). BCDL links against the hobot SDK that
+    ships with the board's OS image rather than bundling one, so it always
+    matches the board's firmware. Keys: ``dnn_version``, ``ucp_version``,
+    ``soc_name``, ``dnn_library`` -- the file libdnn was resolved from,
+    normally under ``/usr/hobot/lib``. A path anywhere else means another copy
+    of the SDK is shadowing the board's. ``cpu_ops`` is ``"on"`` once a model is
+    loaded on libdnn with BCDL's CPU kernels in use, else ``"off: <why>"``.
+    ``bpurt_version`` and ``bpurt_library`` are the version and the file of the
+    bpurt that was loaded, ``bcdl_runtime`` the
+    ``BCDL_RUNTIME`` setting as Engines read it (``auto``, ``bpurt``, ``dnn``).
+    Include this dict in bug reports.
     """
     return dict(bcdl_py.runtime_info())
 
 
 class Engine:
-    """Load an ``.hbm`` model and run BPU inference with numpy in/out."""
+    """Load an ``.hbm`` model and run BPU inference with numpy in/out.
+
+    The model runs on bpurt, the BPU runtime BCDL and BLLM share, or on the vendor's libdnn
+    when ``BCDL_RUNTIME=dnn`` is set or bpurt cannot run the file (one line on
+    stderr says why). :attr:`runtime` tells which; results are the same.
+    """
 
     def __init__(self, hbm_path: str, model_name: str = ""):
         self._e = bcdl_py.Engine(hbm_path, model_name)
@@ -51,6 +62,23 @@ class Engine:
         return self._e.model_name
 
     @property
+    def runtime(self) -> str:
+        """``"bpurt"`` (the BPU runtime shared with BLLM, the default) or ``"dnn"`` (libdnn)."""
+        return self._e.runtime
+
+    def bind_nv12(self, image) -> bool:
+        """Run the next :meth:`infer` on an NV12 ``VpImage`` where it is.
+
+        The image's Y and UV planes become inputs 0 and 1 without a copy -- a
+        decoded frame goes straight to the BPU. Call ``infer([])`` next (an
+        empty list sets no input). Returns False, binding nothing, when the
+        layout does not allow it: a fused 1-input model, a frame size other than
+        the model's, or rows not on 64-byte boundaries; pass the pixels to
+        :meth:`infer` then. Later inferences read the Engine's own buffers again.
+        """
+        return self._e.bind_nv12(image)
+
+    @property
     def num_inputs(self) -> int:
         return self._e.num_inputs
 
@@ -68,7 +96,7 @@ class Engine:
         return self._e.input_shape(i)
 
     def input_bytes(self, i: int) -> int:
-        """Allocated device-buffer size for input i (post BPU stride alignment)."""
+        """Size of input i in the device layout (post BPU stride alignment)."""
         return self._e.input_bytes(i)
 
     def input_packed_bytes(self, i: int) -> int:
