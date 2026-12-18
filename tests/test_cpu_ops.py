@@ -114,15 +114,6 @@ def _child(out_path, reps):
         timed("pointpillars_chain", task.decode)
         del task
 
-    # Depth Anything V2.
-    if bm.available("depth"):
-        task = bm.Task(bcdl, "depth")
-        arrays["depth_any/depth"] = np.asarray(task.decode().data, np.float32)
-        raw("depth_any", task.engine)
-        task.feed()
-        timed("depth_any", task.infer)
-        del task
-
     np.savez(out_path, **arrays)
     print("RESULT" + json.dumps(dict(
         before=before, after=bcdl.runtime_info()["cpu_ops"],

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.18)
-project(bcdl LANGUAGES CXX VERSION 0.11.0)
+project(bcdl LANGUAGES CXX VERSION 0.12.0)
 
 # --- Guard: this project only builds on the aarch64 RDK board ----------------
 if(NOT CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64|arm64")
@@ -88,6 +88,7 @@ add_library(bcdl SHARED
   src/preproc/vp_image.cc
   src/preproc/letterbox.cc
   src/preproc/letterbox_cpu.cc
+  src/preproc/halve_u8.cc
   src/preproc/drive_inputs.cc
   src/preproc/lidar_voxelize.cc
   src/preproc/fbank.cc

@@ -11,7 +11,12 @@
 #include <cstdint>
 #include <cstring>
 
+#if defined(__ARM_NEON)
+#include <arm_neon.h>
+#endif
+
 #include "bcdl/core/status.h"
+#include "preproc/halve_u8.h"
 
 namespace bcdl {
 namespace {
@@ -32,6 +37,81 @@ int channelsOf(hbVPImageFormat fmt) {
 inline uint8_t clampU8(float v) {
   const int i = static_cast<int>(std::lround(v));
   return static_cast<uint8_t>(i < 0 ? 0 : (i > 255 ? 255 : i));
+}
+
+// A 256-entry byte table applied in place. On NEON one 16-byte vector goes through four
+// 64-entry lookups (TBL/TBX), about twice the scalar rate; more vectors in flight do not
+// help, as the table already takes half the registers.
+struct ByteTable {
+  uint8_t t[256];
+#if defined(__ARM_NEON)
+  uint8x16x4_t q[4];
+#endif
+  template <typename F>
+  explicit ByteTable(F f) {
+    for (int v = 0; v < 256; ++v) t[v] = f(v);
+#if defined(__ARM_NEON)
+    for (int k = 0; k < 4; ++k) q[k] = vld1q_u8_x4(t + 64 * k);
+#endif
+  }
+  void apply(uint8_t* p, int n) const {
+    int i = 0;
+#if defined(__ARM_NEON)
+    const uint8x16x4_t q0 = q[0], q1 = q[1], q2 = q[2], q3 = q[3];
+    const uint8x16_t k64 = vdupq_n_u8(64);
+    for (; i + 16 <= n; i += 16) {
+      uint8x16_t a = vld1q_u8(p + i);
+      uint8x16_t r = vqtbl4q_u8(q0, a);  // indices >= 64 give 0 here ...
+      a = vsubq_u8(a, k64);
+      r = vqtbx4q_u8(r, q1, a);          // ... and TBX leaves out-of-range lanes as they are
+      a = vsubq_u8(a, k64);
+      r = vqtbx4q_u8(r, q2, a);
+      a = vsubq_u8(a, k64);
+      r = vqtbx4q_u8(r, q3, a);
+      vst1q_u8(p + i, r);
+    }
+#endif
+    for (; i < n; ++i) p[i] = t[p[i]];
+  }
+  // `rows` rows of `cols` bytes from `base`. With OpenCV, over its threads: on one core this
+  // pass took longer than the multi-threaded resize before it (0.56 vs 0.17 ms for a 1080p
+  // frame into 640x640 on an RDK S100P).
+  void applyRows(uint8_t* base, std::size_t stride, int rows, int cols) const {
+#ifdef BCDL_HAVE_OPENCV
+    cv::parallel_for_(
+        cv::Range(0, rows),
+        [&](const cv::Range& rg) {
+          for (int r = rg.start; r < rg.end; ++r) apply(base + static_cast<std::size_t>(r) * stride, cols);
+        },
+        std::max(1.0, static_cast<double>(rows) * cols / 65536.0));
+#else
+    for (int r = 0; r < rows; ++r) apply(base + static_cast<std::size_t>(r) * stride, cols);
+#endif
+  }
+};
+
+// Studio swing (Y 16..235, UV 16..240) expanded to full range, BT.601.
+const ByteTable& studioToFullY() {
+  static const ByteTable t([](int v) { return clampU8((v - 16) * (255.0f / 219.0f)); });
+  return t;
+}
+const ByteTable& studioToFullUV() {
+  static const ByteTable t([](int v) { return clampU8(128.0f + (v - 128) * (255.0f / 224.0f)); });
+  return t;
+}
+
+// Fill rows [r0, r1) of a plane with `v`, leaving columns [x0, x1) alone (x0 >= x1: the
+// whole row).
+void fillRows(uint8_t* base, std::size_t stride, int r0, int r1, int x0, int x1, int w, uint8_t v) {
+  for (int r = r0; r < r1; ++r) {
+    uint8_t* row = base + static_cast<std::size_t>(r) * stride;
+    if (x0 >= x1) {
+      std::memset(row, v, w);
+      continue;
+    }
+    if (x0 > 0) std::memset(row, v, x0);
+    if (x1 < w) std::memset(row + x1, v, w - x1);
+  }
 }
 
 // Bilinear resize of an interleaved `chans`-channel U8 plane, OpenCV's
@@ -108,6 +188,17 @@ LetterboxInfo letterboxCpu(VpImage& dst, const VpImage& src, uint8_t padValue) {
   int newH = static_cast<int>(std::lround(srcH * scale));
   newW = std::min(newW, dstW - padX);
   newH = std::min(newH, dstH - padY);
+
+  if (isHalving(srcW, srcH, newW, newH)) {
+    // Exactly 2:1 (1280x720 into 640x640, for one): the exact 2x2 mean, which
+    // cv::resize does not give for 3 channels on aarch64 (see halve_u8.h).
+    halveU8(srcBase, static_cast<std::size_t>(srcStride),
+            dstBase + static_cast<std::size_t>(padY) * dstStride +
+                static_cast<std::size_t>(padX) * ch,
+            static_cast<std::size_t>(dstStride), newW, newH, ch);
+    dst.cleanCache();
+    return lb;
+  }
 
 #ifdef BCDL_HAVE_OPENCV
   // cv::resize the source straight into the centered (padX,padY,newW,newH) ROI of
@@ -340,44 +431,52 @@ LetterboxInfo letterboxNv12Cpu(VpImage& dstNv12, const VpImage& srcNv12, uint8_t
   const auto& dr = dstNv12.raw();
   auto* dy = static_cast<uint8_t*>(dstNv12.data());
   auto* duv = static_cast<uint8_t*>(dr.uvVirAddr);
-  for (int r = 0; r < OH; ++r) std::memset(dy + static_cast<std::size_t>(r) * dr.stride, padValue, OW);
-  for (int r = 0; r < OH / 2; ++r) std::memset(duv + static_cast<std::size_t>(r) * dr.uvStride, 128, OW);
+  const bool content = cw > 0 && ch > 0;
+  // The border only: the content window is written by the resize below.
+  if (!content) {
+    fillRows(dy, dr.stride, 0, OH, 0, 0, OW, padValue);
+    fillRows(duv, dr.uvStride, 0, OH / 2, 0, 0, OW, 128);
+  } else {
+    fillRows(dy, dr.stride, 0, py, 0, 0, OW, padValue);
+    fillRows(dy, dr.stride, py, py + ch, px, px + cw, OW, padValue);
+    fillRows(dy, dr.stride, py + ch, OH, 0, 0, OW, padValue);
+    fillRows(duv, dr.uvStride, 0, py / 2, 0, 0, OW, 128);
+    fillRows(duv, dr.uvStride, py / 2, (py + ch) / 2, px, px + cw, OW, 128);
+    fillRows(duv, dr.uvStride, (py + ch) / 2, OH / 2, 0, 0, OW, 128);
+  }
 
-  if (cw > 0 && ch > 0) {
+  if (content) {
     const auto& sr = srcNv12.raw();
     auto* yroi = dy + static_cast<std::size_t>(py) * dr.stride + px;
     auto* uvroi = duv + static_cast<std::size_t>(py / 2) * dr.uvStride + px;
     const auto* sy_p = static_cast<const uint8_t*>(srcNv12.data());
     const auto* suv_p = static_cast<const uint8_t*>(sr.uvVirAddr);
+    if (isHalving(W, H, cw, ch)) {
+      // Exactly 2:1 (1280x720 into 640x640, 1920x1080 into 960x960): the exact 2x2
+      // mean. cv::resize gives it for Y but rounds the 2-channel UV plane twice on
+      // aarch64, one level high on about a tenth of a photo's chroma (see halve_u8.h).
+      halveU8(sy_p, sr.stride, yroi, dr.stride, cw, ch, 1);
+      halveU8(suv_p, sr.uvStride, uvroi, dr.uvStride, cw / 2, ch / 2, 2);
+    } else {
 #ifdef BCDL_HAVE_OPENCV
-    // Resize straight into the centered ROI of the padded canvas; the ROI Mats
-    // carry the canvas strides, so cv::resize writes in place. Interleaved UV is
-    // one CV_8UC2 plane at half resolution, so U and V stay paired.
-    cv::Mat sy(H, W, CV_8UC1, const_cast<uint8_t*>(sy_p), sr.stride);
-    cv::Mat dyroi(ch, cw, CV_8UC1, yroi, dr.stride);
-    cv::resize(sy, dyroi, cv::Size(cw, ch), 0, 0, cv::INTER_LINEAR);
-    cv::Mat suv(H / 2, W / 2, CV_8UC2, const_cast<uint8_t*>(suv_p), sr.uvStride);
-    cv::Mat duvroi(ch / 2, cw / 2, CV_8UC2, uvroi, dr.uvStride);
-    cv::resize(suv, duvroi, cv::Size(cw / 2, ch / 2), 0, 0, cv::INTER_LINEAR);
+      // Resize straight into the centered ROI of the padded canvas; the ROI Mats
+      // carry the canvas strides, so cv::resize writes in place. Interleaved UV is
+      // one CV_8UC2 plane at half resolution, so U and V stay paired.
+      cv::Mat sy(H, W, CV_8UC1, const_cast<uint8_t*>(sy_p), sr.stride);
+      cv::Mat dyroi(ch, cw, CV_8UC1, yroi, dr.stride);
+      cv::resize(sy, dyroi, cv::Size(cw, ch), 0, 0, cv::INTER_LINEAR);
+      cv::Mat suv(H / 2, W / 2, CV_8UC2, const_cast<uint8_t*>(suv_p), sr.uvStride);
+      cv::Mat duvroi(ch / 2, cw / 2, CV_8UC2, uvroi, dr.uvStride);
+      cv::resize(suv, duvroi, cv::Size(cw / 2, ch / 2), 0, 0, cv::INTER_LINEAR);
 #else
-    bilinearPlane(yroi, dr.stride, cw, ch, sy_p, sr.stride, W, H, 1);
-    bilinearPlane(uvroi, dr.uvStride, cw / 2, ch / 2, suv_p, sr.uvStride, W / 2, H / 2, 2);
+      bilinearPlane(yroi, dr.stride, cw, ch, sy_p, sr.stride, W, H, 1);
+      bilinearPlane(uvroi, dr.uvStride, cw / 2, ch / 2, suv_p, sr.uvStride, W / 2, H / 2, 2);
 #endif
+    }
 
     if (range == YuvRange::kStudioToFull) {
-      uint8_t y_lut[256], uv_lut[256];
-      for (int v = 0; v < 256; ++v) {
-        y_lut[v] = clampU8((v - 16) * (255.0f / 219.0f));
-        uv_lut[v] = clampU8(128.0f + (v - 128) * (255.0f / 224.0f));
-      }
-      for (int r = py; r < py + ch; ++r) {
-        uint8_t* p = dy + static_cast<std::size_t>(r) * dr.stride + px;
-        for (int c = 0; c < cw; ++c) p[c] = y_lut[p[c]];
-      }
-      for (int r = py / 2; r < (py + ch) / 2; ++r) {
-        uint8_t* p = duv + static_cast<std::size_t>(r) * dr.uvStride + px;
-        for (int c = 0; c < cw; ++c) p[c] = uv_lut[p[c]];
-      }
+      studioToFullY().applyRows(yroi, dr.stride, ch, cw);
+      studioToFullUV().applyRows(uvroi, dr.uvStride, ch / 2, cw);
     }
   }
   dstNv12.cleanCache();

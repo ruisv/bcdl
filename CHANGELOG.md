@@ -14,6 +14,68 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.12.0] — 2026-12-18
+
+### Changed
+- **Monocular depth is 2.9x faster: a Depth Anything V2 Small build converted for BCDL replaces the
+  vendor zoo's.** `scripts/fetch_models.sh` downloads `depth_anything_v2_vits_nashm_686x518.hbm`
+  from Hugging Face (`ruisv/bcdl-depth-anything-v2`) in place of `depth_any.hbm`, and the tests, the
+  benchmark row and its figure use it. Against the
+  float model on 250 images that calibration does not use, its AbsRel is 0.024 and its δ1 0.994.
+  The whole graph is on the BPU. The recipe is `depth_anything_v2` in bcdl-model-zoo. RDK S100P,
+  inference only, min / median, the three runtimes alternating:
+
+  | model | vendor libdnn | libdnn + BCDL's CPU ops | bpurt |
+  |---|---|---|---|
+  | `depth_any` (zoo) | 103.5 / 103.9 ms | 98.2 / 98.3 ms | 97.9 / 98.1 ms |
+  | `depth_anything_v2_vits_nashm_686x518` | 33.5 / 33.7 ms | 33.5 / 33.8 ms | **33.4 / 33.5 ms** |
+
+  - The input is the same: 686×518 RGB, ImageNet-normalised, NCHW float32. The output means the
+    same thing, relative inverse depth (larger is nearer), but its raw values are on another
+    scale. `DepthEstimator` normalises to [0, 1] by default, so code that goes through it gets the
+    same range; code that reads the raw output does not.
+  - The tensors are named `image` and `depth`. They were `pixel_values` and `predicted_depth`.
+  - The new model has no CPU operators, so the CPU-kernel table in the API reference loses its
+    Depth Anything V2 row.
+- **`letterboxNv12Cpu` is 3–7x faster with `YuvRange::kStudioToFull`, its default.** The
+  studio-to-full table ran on one core over the whole content window and took longer than the
+  multi-threaded resize before it; it is now a NEON lookup spread over OpenCV's threads, and only
+  the border is filled before the resize instead of the whole canvas. Exactly 2:1 letterboxes
+  also skip `cv::resize` now (see Fixed). The output is byte for byte the same as before,
+  except for the chroma of exactly 2:1 letterboxes. RDK S100P, median over OpenCV's default
+  threads, synthetic frames, 0.11.0 and this version alternating:
+
+  | source → model input | 0.11.0 | now |
+  |---|---|---|
+  | 1920×1080 → 640×640 | 0.619 ms | **0.209 ms** |
+  | 1280×720 → 640×640 (2:1) | 0.639 ms | **0.108 ms** |
+  | 640×480 → 640×640 | 0.356 ms | **0.104 ms** |
+  | 1920×1080 → 960×960 (2:1) | 1.327 ms | **0.199 ms** |
+  | 1920×1080 → 2048×1024 | 3.497 ms | **0.895 ms** |
+
+  With `YuvRange::kAsIs` it is up to 42% faster at 2:1 (1920×1080 → 960×960: 0.207 → 0.121 ms)
+  and 0–19% faster at other ratios, from the smaller fill.
+- **The conda packages need bpurt 0.2.1.** It also runs files from toolchain 4.7.5 that put Sort
+  on the CPU, which 0.2.0 left to libdnn. BCDL's own models have no such operator and run as
+  before.
+
+### Fixed
+- **Exactly 2:1 letterboxes are exact.** When the source is exactly twice the content window
+  (1280×720 into 640×640, 1920×1080 into 960×960), `letterboxNv12Cpu`, `letterboxCpu` and
+  `packStereoInputCHW` now set each output to the mean of its 2×2 source block, rounded half up.
+  That is the bilinear value at this ratio.
+  - They used `cv::resize`. On the board, conda-forge's aarch64 OpenCV rounds 2- and 3-channel
+    images twice at 2:1, and the result is one level high on 37.5% of random samples. That
+    affected NV12 chroma (about a tenth of a photo's chroma samples) and BGR letterboxes. Y was
+    not affected.
+  - x86 OpenCV is exact for 3 channels, which is where model calibration usually runs. So a BGR
+    letterbox on the board did not match the same letterbox there.
+  - Results at these sizes change slightly. Every other ratio is unchanged byte for byte.
+  - It is also faster. `letterboxCpu` from 1280×720 BGR into 640×640 now takes 0.116 ms in all,
+    against 0.217 ms for the `cv::resize` call alone before.
+- **The README no longer lists the speech models among the Hugging Face downloads.** They were
+  never published there; build them from their bcdl-model-zoo recipes.
+
 ## [0.11.0] — 2026-12-17
 
 ### Added
@@ -1228,7 +1290,8 @@ First tagged release. On-board validated on RDK S100P (79 passed, 1 skipped).
   (`scripts/board_bench.py`), repo-local model dir (`scripts/fetch_models.sh`),
   two-tier test suite (Engine-free NumPy + on-board real-model).
 
-[Unreleased]: https://github.com/ruisv/bcdl/compare/v0.11.0...HEAD
+[Unreleased]: https://github.com/ruisv/bcdl/compare/v0.12.0...HEAD
+[0.12.0]: https://github.com/ruisv/bcdl/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/ruisv/bcdl/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/ruisv/bcdl/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/ruisv/bcdl/compare/v0.8.1...v0.9.0

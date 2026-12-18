@@ -140,7 +140,7 @@ SEMSEG_YOLO26_MODEL = os.environ.get(
     os.path.join(MODELS, "yolo26n_sem_nashm_640x640_nv12.hbm"))
 DEPTH_MODEL = os.environ.get(
     "BCDL_DEPTH_MODEL",
-    os.path.join(MODELS, "depth_any.hbm"))
+    os.path.join(MODELS, "depth_anything_v2_vits_nashm_686x518.hbm"))
 
 # Stereo (LAS2) — two-image F32 NCHW RGB inputs -> disparity. Two calibration
 # modes shipped by fetch_models.sh: crop (matches the repo's center-crop pair)

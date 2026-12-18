@@ -40,7 +40,7 @@
 | 语义分割 | `deeplabv3plus_dilation1248_1024x2048_nv12.hbm` | DeepLabV3+ | 2048×1024 | 板载 |
 | 语义分割（实时） | `pidnet_s_nashm_1024x2048_nv12_v3.hbm` | PIDNet-S | 2048×1024 | 转换 |
 | 语义分割（YOLO26 原生分辨率） | `yolo26n_sem_nashm_640x640_nv12.hbm` | YOLO26n-sem | 640×640 | 转换 |
-| 单目深度 | `depth_any.hbm` | Depth-Anything-V2 | 686×518 | zoo |
+| 单目深度 | `depth_anything_v2_vits_nashm_686x518.hbm` | Depth Anything V2 Small（ViT-S/14 + DPT） | 686×518 | 转换 |
 | 双目视差 | `las2_m_crop2_nashm.hbm`、`las2_m_resize2_nashm.hbm` | Lite Any Stereo V2 (M) | 640×480 | 转换 |
 | 双目视差（更准） | `las2_l_crop2_nashm.hbm`、`las2_l_resize2_nashm.hbm` | Lite Any Stereo V2 (L) | 640×480 | 转换 |
 | RGB-D 深度精修 | `lingbot_depth_v05_int16_nashm.hbm` | LingBot-Depth v0.5 (MDM, DINOv2 ViT-L/14 RGBD) | 640×480 RGB + 深度 | 转换 |
@@ -95,6 +95,16 @@ build 字错率约减半，*而且*快约 2 倍，因为全 int16 的图在边�
 稠密分类器对决策边界很敏感，这是单个汇总余弦看不出来的。只靠 `set_all_nodes_int16`
 能到 85% 一致；剩下的差距原来是校准数据的域问题，而不是量化 —— 改用真实 Cityscapes 帧
 重新校准（而不是拿一般街景数据充当）后，一致率提高到 **96%**。完整细节见该配方的 README。
+
+**Depth Anything V2 是在这里转换的，没有用厂商 zoo 的现成模型。**在 S100P 上，zoo 的 `depth_any.hbm`
+用厂商运行时要 104 ms，用 BCDL 的运行时要 98 ms；这个 build 只要 33.5 ms，全部在 BPU 上，在 250 张不参与校准的图像上对浮点模型
+AbsRel 0.024、δ1 0.994。zoo 的配置用在这张图上，有两处既费时间又损精度：它的百分位校准会截断
+class token（1814 个 token 里最大的那个），注意力图也跟着偏；它的 int16 上采样落到了 CPU 上。
+这个 build 用 max 校准，精度需要的地方保留 int16、其余用 int8，每个 Resize 的输入都是 int8。
+输入相同（686×518 RGB，ImageNet 归一化，NCHW float32），输出的含义也相同：相对逆深度，越大越近。
+原始数值的尺度不同。`DepthEstimator` 默认归一化到 [0, 1]，所以经过它的代码看到的范围不变。
+同一张图的全 int16 build（47 ms，AbsRel 0.018）在动态范围小的室内场景上更稳，
+`depth_anything_v2` 配方里写了怎么构建。
 
 **光流模型用 int16，因为 int8 会变成一层 2 像素的噪声底，而没有哪个余弦闸门会报出来。**
 光流不需要数据集就能对着精确真值打分 —— 把一张图平移已知距离，正确的流场就是处处等于
@@ -390,8 +400,9 @@ scripts/fetch_models.sh
 在配套的 [**bcdl-model-zoo**](https://github.com/ruisv/bcdl-model-zoo) 仓库里，每个模型
 一个目录，位于 `models/<name>/`。上面每个**转换**项在那里都有配方：`las2`、`ppocr_v6`、
 `ppocr_v5`、`osnet`、`yolop`、`pidnet`、`superres`、`span`、`xfeat`、`yoloe`、
-`yoloe26_indoor`、`places365`、`vitpose`、`yolo26`、`yolo26_sem`、`face`、`edgesam`、`mono3d`，
-外加 `pointpillars` —— 它是那里唯一一个产物完全不在上表中的配方，因为它的权重不能再分发
+`yoloe26_indoor`、`places365`、`vitpose`、`yolo26`、`yolo26_sem`、`face`、`edgesam`、`mono3d`、
+`depth_anything_v2`、`lingbot_depth`、`neuflow`、`glass`、`kws_zipformer`、`silero_vad`、
+`matcha_tts`、`vocos`，外加 `pointpillars` —— 它是那里唯一一个产物完全不在上表中的配方，因为它的权重不能再分发
 （见上文的两条链）。
 **板载**和 **zoo** 项是预编译的下载，不是转换产物，所以它们的"配方"就是来源 URL，由
 `scripts/fetch_models.sh` 下载，而不是重新构建。
@@ -415,6 +426,7 @@ S100P 共用 Nash march，S600 有为它自己编译的版本。BCDL 运行时�
 | [`ruisv/bcdl-ppocr-v6`](https://huggingface.co/ruisv/bcdl-ppocr-v6) | OCR 检测 + 识别 + 方向分类，**附 18710 类字典** | 49 MB | Apache-2.0 |
 | [`ruisv/bcdl-ppocr-v5`](https://huggingface.co/ruisv/bcdl-ppocr-v5) | OCR v5 检测 + 识别 + 分类，附其 18385 类字典 | 61 MB | Apache-2.0 |
 | [`ruisv/bcdl-las2-stereo`](https://huggingface.co/ruisv/bcdl-las2-stereo) | 零样本双目，M 和 L，两种校准模式 | 213 MB | MIT |
+| [`ruisv/bcdl-depth-anything-v2`](https://huggingface.co/ruisv/bcdl-depth-anything-v2) | 单目深度，Depth Anything V2 Small | 97 MB | Apache-2.0 |
 | [`ruisv/bcdl-lingbot-depth`](https://huggingface.co/ruisv/bcdl-lingbot-depth) | RGB-D 深度精修，int16 | 1015 MB | Apache-2.0 |
 | [`ruisv/bcdl-superres`](https://huggingface.co/ruisv/bcdl-superres) | ×4 超分，Compact **和** SPAN | 43 MB | BSD-3 / Apache-2.0 |
 | [`ruisv/bcdl-xfeat`](https://huggingface.co/ruisv/bcdl-xfeat) | 稀疏特征点 | 3 MB | Apache-2.0 |
@@ -550,7 +562,7 @@ LICENSE 文件和权重自己的模型卡；标为*未定论*的行，是没有�
 | PP-OCRv6 det/rec, PP-OCRv5 det/rec, PP-LCNet cls (PaddleOCR) | Apache-2.0，代码**和**权重都是（每个模型卡都有声明） |
 | YOLO26 / YOLOv8 / YOLOE (Ultralytics) | **AGPL-3.0** —— 著佐权（copyleft）；商用需要其 Enterprise 许可证。室内 YOLOE build 还带有用 Ultralytics 分发的 MobileCLIP2 文本编码器计算出的类别 embedding；该编码器自身的条款**未定论** —— 未审阅 |
 | Places365 CNNs (CSAIL) | **代码** MIT；上游 README 以 **CC BY**（署名）发布预训练的 Places365-CNN 权重。训练图像的版权仍归其所有者 |
-| Depth-Anything-V2 | Apache-2.0（Small）/ CC-BY-NC-4.0（Base 及以上） —— 请核对所用变体 |
+| Depth Anything V2 | Small 模型的代码和权重是 Apache-2.0，这里构建的就是 Small；Base 及以上是 CC-BY-NC-4.0。有一点值得知道：校准图像包括 nuScenes 和 KITTI（都是 CC BY-NC-SA）。它们只用来确定每个张量的量化阈值，没有任何图像随 `.hbm` 分发，也无法从中还原，所以这个 build 按权重的 Apache-2.0 发布。如果你对这些数据集条款的理解更严格，配方可以换用任意图像集校准 |
 | DeepLabV3+, SigLIP | 经由 D-Robotics `rdk_model_zoo` —— 请核对其条款 |
 | SCRFD, ArcFace (insightface) | **代码** MIT，但预训练**权重仅限学术 / 非商用**。商用 build 请换成 YuNet（OpenCV Zoo —— 普通 CNN，int8 安全），并另选一个识别骨干 |
 | Lite Any Stereo V2 | MIT，代码和权重都是。有一点要注意：发布的权重是从 FoundationStereo 蒸馏来的，而后者的 NVIDIA 许可证仅限研究使用。这属于上游自己的合规问题，而不是他们传递下来的条款，但在做商用 build 之前值得看一眼 |

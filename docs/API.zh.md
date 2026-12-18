@@ -116,7 +116,6 @@ python -c "import bcdl; print(bcdl.__version__)"
 | LingBot 深度补全（`lingbot_depth_v05_int16`） | 1452 ms | 895 ms |
 | PointPillars 体素编码器（`pointpillars_vfe`） | 289 ms | 21 ms |
 | PointPillars 骨干（`pointpillars_backbone`） | 104 ms | 14 ms |
-| Depth Anything V2（`depth_any`） | 104 ms | 98 ms |
 
 不需要任何配置：`import bcdl` 时就安排好了，第一次加载模型时生效。在没有测试过的
 hobot 运行时上（HBRT 4.7 以外的版本；S100 / S100P / S600 的系统镜像都是 4.7）它不会

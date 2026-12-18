@@ -43,7 +43,7 @@ here, see [Getting the models](#getting-the-models)).
 | semantic seg | `deeplabv3plus_dilation1248_1024x2048_nv12.hbm` | DeepLabV3+ | 2048×1024 | board |
 | semantic seg (real-time) | `pidnet_s_nashm_1024x2048_nv12_v3.hbm` | PIDNet-S | 2048×1024 | converted |
 | semantic seg (YOLO26 native res) | `yolo26n_sem_nashm_640x640_nv12.hbm` | YOLO26n-sem | 640×640 | converted |
-| monocular depth | `depth_any.hbm` | Depth-Anything-V2 | 686×518 | zoo |
+| monocular depth | `depth_anything_v2_vits_nashm_686x518.hbm` | Depth Anything V2 Small (ViT-S/14 + DPT) | 686×518 | converted |
 | stereo disparity | `las2_m_crop2_nashm.hbm`, `las2_m_resize2_nashm.hbm` | Lite Any Stereo V2 (M) | 640×480 | converted |
 | stereo disparity (more accurate) | `las2_l_crop2_nashm.hbm`, `las2_l_resize2_nashm.hbm` | Lite Any Stereo V2 (L) | 640×480 | converted |
 | RGB-D depth refinement | `lingbot_depth_v05_int16_nashm.hbm` | LingBot-Depth v0.5 (MDM, DINOv2 ViT-L/14 RGBD) | 640×480 RGB + depth | converted |
@@ -107,6 +107,22 @@ cannot see. `set_all_nodes_int16` alone gets to 85% agreement; the remaining
 gap turned out to be calibration domain, not quantisation — recalibrating on
 real Cityscapes frames (instead of a general street-scene stand-in) closes it
 to **96%**. Full detail is in the recipe's README.
+
+**Depth Anything V2 is converted here, not taken from the vendor zoo.** On the
+S100P the zoo's `depth_any.hbm` takes 104 ms on the vendor's runtime and 98 ms on
+BCDL's. This build takes 33.5 ms, all on the BPU, at AbsRel 0.024 and δ1 0.994
+against the float model on 250 images that calibration does not use. Two things in the zoo's configuration cost time
+and accuracy when applied to this graph. Its percentile calibration clips the
+class token, which is one of 1814 tokens and the largest, and the attention maps
+skew with it. Its int16 upsampling falls to the CPU. This build calibrates with
+max, keeps int16 where the accuracy needs it and int8 elsewhere, and gives every
+Resize an int8 input. The input is the same (686×518 RGB, ImageNet-normalised,
+NCHW float32), and so is the output's meaning: relative inverse depth, larger is
+nearer. The raw values are on a different scale. `DepthEstimator` normalises to
+[0, 1] by default, so code that goes through it sees the same range. An
+all-int16 build of the same graph (47 ms, AbsRel 0.018) holds up better on
+indoor scenes with a low dynamic range. The `depth_anything_v2` recipe says
+how to build it.
 
 **The flow model is int16 because int8 turns into a 2-pixel noise floor that
 no cosine gate reports.** Optical flow can be scored against exact ground truth
@@ -488,7 +504,9 @@ live in the companion
 directory per model at `models/<name>/`. Every **converted** entry above has a
 recipe there: `las2`, `ppocr_v6`, `ppocr_v5`, `osnet`, `yolop`, `pidnet`,
 `superres`, `span`, `xfeat`, `yoloe`, `yoloe26_indoor`, `places365`, `vitpose`,
-`yolo26`, `yolo26_sem`, `face`, `edgesam`, `mono3d`, plus `pointpillars` — the one recipe
+`yolo26`, `yolo26_sem`, `face`, `edgesam`, `mono3d`, `depth_anything_v2`,
+`lingbot_depth`, `neuflow`, `glass`, `kws_zipformer`, `silero_vad`, `matcha_tts`,
+`vocos`, plus `pointpillars` — the one recipe
 there whose output is not in the table above at all, because its weights cannot
 be redistributed (see the two chains, above).
 The **board** and **zoo** entries are prebuilt downloads, not conversions, so
@@ -516,6 +534,7 @@ they are listed here so you can also just download one by hand.
 | [`ruisv/bcdl-ppocr-v6`](https://huggingface.co/ruisv/bcdl-ppocr-v6) | OCR det + rec + angle cls, **with the 18710-class dictionary** | 49 MB | Apache-2.0 |
 | [`ruisv/bcdl-ppocr-v5`](https://huggingface.co/ruisv/bcdl-ppocr-v5) | OCR v5 det + rec + cls, with its 18385 dictionary | 61 MB | Apache-2.0 |
 | [`ruisv/bcdl-las2-stereo`](https://huggingface.co/ruisv/bcdl-las2-stereo) | zero-shot stereo, M and L, both calibration modes | 213 MB | MIT |
+| [`ruisv/bcdl-depth-anything-v2`](https://huggingface.co/ruisv/bcdl-depth-anything-v2) | monocular depth, Depth Anything V2 Small | 97 MB | Apache-2.0 |
 | [`ruisv/bcdl-lingbot-depth`](https://huggingface.co/ruisv/bcdl-lingbot-depth) | RGB-D depth refinement, int16 | 1015 MB | Apache-2.0 |
 | [`ruisv/bcdl-superres`](https://huggingface.co/ruisv/bcdl-superres) | ×4 upscaling, Compact **and** SPAN | 43 MB | BSD-3 / Apache-2.0 |
 | [`ruisv/bcdl-xfeat`](https://huggingface.co/ruisv/bcdl-xfeat) | sparse features | 3 MB | Apache-2.0 |
@@ -679,7 +698,7 @@ answers, not ones nobody looked at.
 | PP-OCRv6 det/rec, PP-OCRv5 det/rec, PP-LCNet cls (PaddleOCR) | Apache-2.0, code **and** weights (each model card declares it) |
 | YOLO26 / YOLOv8 / YOLOE (Ultralytics) | **AGPL-3.0** — copyleft; commercial use needs their Enterprise licence. The indoor YOLOE build also carries class embeddings computed with the MobileCLIP2 text encoder that Ultralytics distributes; that encoder's own terms are **unresolved** — not reviewed |
 | Places365 CNNs (CSAIL) | MIT **code**; the upstream README releases the pretrained Places365-CNN weights under **CC BY** (attribution). The training images remain their owners' copyright |
-| Depth-Anything-V2 | Apache-2.0 (Small) / CC-BY-NC-4.0 (Base and up) — check the variant |
+| Depth Anything V2 | Apache-2.0 for the Small model, code and weights, which is the one built here; Base and up are CC-BY-NC-4.0. One thing worth knowing: the calibration images include nuScenes and KITTI (both CC BY-NC-SA). They set only the per-tensor quantisation thresholds, and no image ships with the `.hbm` or can be recovered from it, so the build is published under the weights' Apache-2.0. If your reading of those terms is stricter, the recipe calibrates on any image set |
 | DeepLabV3+, SigLIP | via D-Robotics `rdk_model_zoo` — check its terms |
 | SCRFD, ArcFace (insightface) | MIT **code**, but the pretrained **weights are academic / non-commercial**. For a commercial build swap in YuNet (OpenCV Zoo — plain CNN, int8-safe) and pick another recognition backbone |
 | Lite Any Stereo V2 | MIT, code and weights. One note: the released weights were distilled from FoundationStereo, whose NVIDIA licence is research-only. That is upstream's compliance question rather than a term they passed down, but it is worth a look before a commercial build |

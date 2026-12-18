@@ -4,7 +4,7 @@
 [![C++](https://img.shields.io/badge/C%2B%2B-17-00599C.svg)](CMakeLists.txt)
 [![Python](https://img.shields.io/badge/python-3.9%E2%80%933.14-3776AB.svg)](pyproject.toml)
 [![Platform](https://img.shields.io/badge/platform-RDK%20S100%20%2F%20S100P%20%2F%20S600%20(aarch64)-0A7BBB.svg)](#运行环境要求)
-[![Version](https://img.shields.io/badge/version-0.11.0-informational.svg)](CHANGELOG.zh.md)
+[![Version](https://img.shields.io/badge/version-0.12.0-informational.svg)](CHANGELOG.zh.md)
 
 [English](README.en.md) | **简体中文**
 
@@ -177,7 +177,7 @@ python -c "import bcdl; print(bcdl.__version__)"
 conda create -n bcdl -c https://mirrors.ruis.ai/conda -c conda-forge \
     python=3.12 bcdl
 conda activate bcdl
-# 或锁定精确构建：   conda install ... "bcdl=0.11.0"
+# 或锁定精确构建：   conda install ... "bcdl=0.12.0"
 ```
 
 为了避免每次都带 `-c`，可以把该频道加进环境（它必须排在
@@ -224,9 +224,8 @@ conda install -c https://mirrors.ruis.ai/conda -c conda-forge libbcdl
 
 BCDL 是通用运行时，能加载任意 `.hbm`。最快的四条路：
 
-- **我们编译好的，直接下载** —— OCR、双目立体、RGB-D 深度精修、超分、特征点、
-  全身姿态、实时分割、全景驾驶、工业异常检测，以及唤醒词、端点检测、语音合成，
-  都在 Hugging Face 上：
+- **我们编译好的，直接下载** —— OCR、单目深度、双目立体、RGB-D 深度精修、超分、
+  特征点、全身姿态、实时分割、全景驾驶、工业异常检测，都在 Hugging Face 上：
   [`ruisv/bcdl-*`](https://huggingface.co/ruisv)。**不用导 ONNX、不用校准、
   不用 `hb_compile`、不用 x86 转换机**；`scripts/fetch_models.sh` 会自动去取。
   只有**权重本身可再分发**的模型在那里，清单与许可证见
@@ -445,7 +444,7 @@ march；S600 为其自身编译）—— BCDL 运行时本身在整个 S 系列�
 | obb    | yolo26n              | 640²        | 1.11  | 900  | 1.65  | 5.8  |
 | semseg | deeplabv3plus        | 2048×1024   | 49.0  | 20   | 57.2  | 39.1 |
 | semseg_rt| PIDNet-S (1/8 出图) | 2048×1024   | 4.52  | 221  | 4.70  | 19.0 |
-| depth  | depth-anything-v2    | 686×518     | 111   | 9    | 115   | 121.8|
+| depth  | depth-anything-v2 S  | 686×518     | 33.6  | 30   | 34.9  | 97.3 |
 | stereo | las2-m (crop)        | 640×480     | 13.9  | 72   | 17.5  | 40.2 |
 | ocr    | PP-OCRv5 server (det→cls→rec)| 960² / 48×320 | 20.0 | 50  | 135   | 35.3 |
 | embed  | SigLIP base/16       | 224²        | 19.3  | 52   | 20.2  | 129  |
@@ -466,7 +465,7 @@ march；S600 为其自身编译）—— BCDL 运行时本身在整个 S 系列�
 ### 运行时对比
 
 同一个 `.hbm`、同样的输出字节，在三种运行时上的推理耗时（RDK S100P，中位数 ms，三种运行时交替背靠背运行；
-最小值和完整说明见 [CHANGELOG.zh.md](CHANGELOG.zh.md) 0.11.0 节）。“官方 libdnn”是厂商运行时原样；BCDL 在 libdnn
+最小值和完整说明见 [CHANGELOG.zh.md](CHANGELOG.zh.md) 0.11.0 节，Depth Anything V2 一行见 0.12.0 节）。“官方 libdnn”是厂商运行时原样；BCDL 在 libdnn
 上默认加自己的 CPU 算子（`BCDL_CPU_OPS=0` 关掉）；默认运行时是 bpurt。
 
 | 模型 | 官方 libdnn | libdnn + BCDL 的 CPU 算子 | bpurt（默认） |
@@ -477,7 +476,7 @@ march；S600 为其自身编译）—— BCDL 运行时本身在整个 S 系列�
 | LingBot 深度补全（int16） | 1439.6 | 894.4 | 894.4 |
 | PointPillars 体素编码器 | 285.7 | 21.1 | **14.2** |
 | PointPillars 骨干 | 105.6 | 14.5 | **13.9** |
-| Depth Anything V2 | 103.9 | 98.4 | **98.1** |
+| Depth Anything V2 Small | 33.7 | 33.8 | **33.5** |
 | PP-OCRv5 检测 960² | 19.8 | 19.8 | **19.6** |
 | PP-OCRv5 识别 48×320 | 4.78 | 4.78 | **2.83** |
 | Paraformer 编码器（int16） | 24.7 | 24.7 | **24.6** |

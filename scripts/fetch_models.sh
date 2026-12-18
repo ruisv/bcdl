@@ -4,9 +4,8 @@
 # Run this ON THE BOARD once (or after a fresh clone). The application code
 # (tests/board_models.py, examples/ocr_demo.cc, tests/*) references models ONLY
 # by the repo-relative path models/<name>.hbm — this script is the single place
-# the board's absolute source paths live. The .hbm files are gitignored (266 MB
-# total, incl. a 116 MB depth model), so they are not committed; re-run this to
-# repopulate. Source roots are env-overridable.
+# the board's absolute source paths live. The .hbm files are gitignored, so they
+# are not committed; re-run this to repopulate. Source roots are env-overridable.
 #
 #   scripts/fetch_models.sh
 set -euo pipefail
@@ -155,8 +154,12 @@ copy "${ZOO}/ultralytics_yolo26/model/nash-m/yolo26n_detect_nashm_640x640_nv12.h
 copy "${ZOO}/ultralytics_yolo26/model/nash-m/yolo26n_pose_nashm_640x640_nv12.hbm"
 copy "${ZOO}/ultralytics_yolo26/model/nash-m/yolo26n_seg_nashm_640x640_nv12.hbm"
 copy "${ZOO}/ultralytics_yolo26/model/nash-m/yolo26n_obb_nashm_640x640_nv12.hbm"
-# Depth (Depth-Anything-V2) from rdk_model_zoo
-copy "${ZOO}/depth_anything_v2/model/s100/depth_any.hbm"
+# Monocular depth (Depth Anything V2 Small, 686x518) — converted offline: int16
+# with int8 where the accuracy allows, max calibration, all on the BPU. About 3x
+# faster than the rdk_model_zoo build (see docs/MODELS.md for why). Published on
+# Hugging Face; BCDL_SRC_DAV2 points at a local rebuild instead.
+DAV2_DIR="${BCDL_SRC_DAV2:-/path/to/converted/depth-anything-v2}"
+copy_or_hf "${DAV2_DIR}/depth_anything_v2_vits_nashm_686x518.hbm" ruisv/bcdl-depth-anything-v2
 # Stereo disparity (Lite Any Stereo V2, int16, 480x640) — converted offline.
 # Two calibration modes: *_crop2 (center-crop-fit) and *_resize2 (resize-fit),
 # each in two sizes: M (67 FPS) and L (42 FPS, more accurate indoors).

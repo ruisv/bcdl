@@ -13,6 +13,56 @@ BCDL 的所有重要变更都记录在这里。格式遵循
 
 ## [Unreleased]
 
+## [0.12.0] — 2026-12-18
+
+### 变更
+- **单目深度快 2.9 倍：换成为 BCDL 转换的 Depth Anything V2 Small，取代厂商 zoo 的那个。**
+  `scripts/fetch_models.sh` 改从 Hugging Face（`ruisv/bcdl-depth-anything-v2`）下载
+  `depth_anything_v2_vits_nashm_686x518.hbm`，不再装 `depth_any.hbm`；
+  测试、基准那一行和它的效果图都改用新模型。在 250 张不参与校准的图像上对浮点模型，AbsRel 0.024、
+  δ1 0.994。整张图都在 BPU 上。配方是 bcdl-model-zoo 的 `depth_anything_v2`。RDK S100P，只计推理，
+  最小值 / 中位数，三种运行时交替测：
+
+  | 模型 | 官方 libdnn | libdnn + BCDL 的 CPU 算子 | bpurt |
+  |---|---|---|---|
+  | `depth_any`（zoo） | 103.5 / 103.9 ms | 98.2 / 98.3 ms | 97.9 / 98.1 ms |
+  | `depth_anything_v2_vits_nashm_686x518` | 33.5 / 33.7 ms | 33.5 / 33.8 ms | **33.4 / 33.5 ms** |
+
+  - 输入不变：686×518 RGB，ImageNet 归一化，NCHW float32。输出的含义也不变，是相对逆深度（越大越近），
+    但原始数值的尺度不同。`DepthEstimator` 默认归一化到 [0, 1]，经过它的代码看到的范围不变；
+    直接读原始输出的代码会受影响。
+  - 张量名是 `image` 和 `depth`，原来是 `pixel_values` 和 `predicted_depth`。
+  - 新模型没有 CPU 算子，所以 API 参考里 CPU 算子表的 Depth Anything V2 一行删掉了。
+- **`letterboxNv12Cpu` 在默认的 `YuvRange::kStudioToFull` 下快 3–7 倍。**原来 studio 转 full 的查表由一个核把
+  整块内容区过一遍，比它前面多线程的缩放还慢；现在查表用 NEON、分摊到 OpenCV 的线程上做，并且缩放前只填边框，
+  不再填满整张画布。正好 2:1 的信箱化现在也不再调用 `cv::resize`（见“修复”）。输出与之前逐字节相同，
+  只有正好 2:1 时的色度例外。RDK S100P，OpenCV 默认线程数下的中位数，合成帧，0.11.0 与本版交替测：
+
+  | 源 → 模型输入 | 0.11.0 | 现在 |
+  |---|---|---|
+  | 1920×1080 → 640×640 | 0.619 ms | **0.209 ms** |
+  | 1280×720 → 640×640（2:1） | 0.639 ms | **0.108 ms** |
+  | 640×480 → 640×640 | 0.356 ms | **0.104 ms** |
+  | 1920×1080 → 960×960（2:1） | 1.327 ms | **0.199 ms** |
+  | 1920×1080 → 2048×1024 | 3.497 ms | **0.895 ms** |
+
+  `YuvRange::kAsIs` 下，2:1 时最多快 42%（1920×1080 → 960×960：0.207 → 0.121 ms），其他比例快 0–19%，
+  来自少填的边框。
+- **conda 包需要 bpurt 0.2.1。**它还能跑工具链 4.7.5 把 Sort 放在 CPU 上的文件，0.2.0 会把这类文件交给
+  libdnn。BCDL 自己的模型没有这种算子，跑起来和以前一样。
+
+### 修复
+- **正好 2:1 的信箱化结果是精确值。**源图正好是内容区两倍时（1280×720 缩进 640×640、1920×1080 缩进 960×960），
+  `letterboxNv12Cpu`、`letterboxCpu` 和 `packStereoInputCHW` 现在把每个输出设为对应 2×2 源像素的平均值，
+  半数向上取整，也就是这个比例下双线性插值的值。
+  - 它们原来调用 `cv::resize`。板上 conda-forge 的 aarch64 OpenCV 在 2:1 时对 2 通道和 3 通道图像取整两次，
+    随机数据上 37.5% 的样本偏大 1。受影响的是 NV12 的色度（照片上约一成的色度样本）和 BGR 信箱化，Y 不受影响。
+  - x86 的 OpenCV 对 3 通道是精确的，而模型校准通常在 x86 上做。所以同样的 BGR 信箱化，板上的结果与那边不一致。
+  - 这些尺寸下的结果会有细微变化，其他比例逐字节不变。
+  - 也更快了：`letterboxCpu` 把 1280×720 的 BGR 缩进 640×640，现在整个过程 0.116 ms，原来光是
+    `cv::resize` 这一步就要 0.217 ms。
+- **README 不再把语音模型列为可从 Hugging Face 下载。**它们从未在那里发布过，请用 bcdl-model-zoo 里的配方自己构建。
+
 ## [0.11.0] — 2026-12-17
 
 ### 新增
@@ -974,7 +1024,8 @@ BCDL 的所有重要变更都记录在这里。格式遵循
   （`scripts/fetch_models.sh`）、两层测试套件（不依赖 Engine 的 NumPy 测试 + 板上真实
   模型测试）。
 
-[Unreleased]: https://github.com/ruisv/bcdl/compare/v0.11.0...HEAD
+[Unreleased]: https://github.com/ruisv/bcdl/compare/v0.12.0...HEAD
+[0.12.0]: https://github.com/ruisv/bcdl/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/ruisv/bcdl/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/ruisv/bcdl/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/ruisv/bcdl/compare/v0.8.1...v0.9.0

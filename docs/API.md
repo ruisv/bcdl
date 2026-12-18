@@ -138,7 +138,6 @@ S100P, inference alone:
 | LingBot depth refinement (`lingbot_depth_v05_int16`) | 1452 ms | 895 ms |
 | PointPillars voxel encoder (`pointpillars_vfe`) | 289 ms | 21 ms |
 | PointPillars backbone (`pointpillars_backbone`) | 104 ms | 14 ms |
-| Depth Anything V2 (`depth_any`) | 104 ms | 98 ms |
 
 There is nothing to configure. `import bcdl` arranges it, and the first model
 load switches it on. On a hobot runtime the kernels were not tested with

@@ -15,6 +15,7 @@
 #include "bcdl/backend/engine.h"
 #include "bcdl/core/status.h"
 #include "hobot/dnn/hb_dnn.h"
+#include "preproc/halve_u8.h"
 
 namespace bcdl {
 namespace {
@@ -105,8 +106,14 @@ void packStereoInputCHW(const uint8_t* bgr, int width, int height, int out_h,
 #ifdef BCDL_HAVE_OPENCV
   cv::Mat srcMat(height, width, CV_8UC3, const_cast<uint8_t*>(bgr),
                  static_cast<size_t>(width) * 3);
-  cv::Mat dstMat;
-  cv::resize(srcMat, dstMat, cv::Size(out_w, out_h), 0.0, 0.0, cv::INTER_LINEAR);
+  cv::Mat dstMat(out_h, out_w, CV_8UC3);
+  if (isHalving(width, height, out_w, out_h)) {
+    // Exactly 2:1: the exact 2x2 mean, which cv::resize does not give for
+    // 3 channels on aarch64 (see halve_u8.h).
+    halveU8(bgr, static_cast<size_t>(width) * 3, dstMat.data, dstMat.step, out_w, out_h, 3);
+  } else {
+    cv::resize(srcMat, dstMat, cv::Size(out_w, out_h), 0.0, 0.0, cv::INTER_LINEAR);
+  }
   for (int y = 0; y < out_h; ++y) {
     const uint8_t* drow = dstMat.ptr<uint8_t>(y);
     for (int x = 0; x < out_w; ++x) {

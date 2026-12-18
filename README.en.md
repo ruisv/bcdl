@@ -4,7 +4,7 @@
 [![C++](https://img.shields.io/badge/C%2B%2B-17-00599C.svg)](CMakeLists.txt)
 [![Python](https://img.shields.io/badge/python-3.9%E2%80%933.14-3776AB.svg)](pyproject.toml)
 [![Platform](https://img.shields.io/badge/platform-RDK%20S100%20%2F%20S100P%20%2F%20S600%20(aarch64)-0A7BBB.svg)](#requirements)
-[![Version](https://img.shields.io/badge/version-0.11.0-informational.svg)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-0.12.0-informational.svg)](CHANGELOG.md)
 
 **English** | [简体中文](README.md)
 
@@ -194,7 +194,7 @@ Prefer a clean, reproducible environment? Create one and pin a version:
 conda create -n bcdl -c https://mirrors.ruis.ai/conda -c conda-forge \
     python=3.12 bcdl
 conda activate bcdl
-# or pin an exact build:   conda install ... "bcdl=0.11.0"
+# or pin an exact build:   conda install ... "bcdl=0.12.0"
 ```
 
 To avoid passing `-c` every time, add the channel to the env (it must sit
@@ -246,10 +246,10 @@ conda install -c https://mirrors.ruis.ai/conda -c conda-forge libbcdl
 
 BCDL is a generic runtime and loads any `.hbm`. The four fastest routes:
 
-- **models we already compiled, ready to download** — OCR, zero-shot stereo,
-  RGB-D depth refinement, super-resolution, sparse features, whole-body pose,
-  real-time segmentation, panoptic driving, industrial anomaly detection, and
-  wake words, voice activity detection and speech synthesis — on Hugging Face at
+- **models we already compiled, ready to download** — OCR, monocular depth,
+  zero-shot stereo, RGB-D depth refinement, super-resolution, sparse features,
+  whole-body pose, real-time segmentation, panoptic driving and industrial
+  anomaly detection — on Hugging Face at
   [`ruisv/bcdl-*`](https://huggingface.co/ruisv). **No ONNX export, no
   calibration, no `hb_compile`, no x86 conversion host**;
   `scripts/fetch_models.sh` fetches them for you. Only models whose *weights*
@@ -521,7 +521,7 @@ outputs for each row are in the [Gallery](#gallery).
 | obb    | yolo26n              | 640²        | 1.11  | 900  | 1.65  | 5.8  |
 | semseg | deeplabv3plus        | 2048×1024   | 49.0  | 20   | 57.2  | 39.1 |
 | semseg_rt| PIDNet-S (1/8 output)| 2048×1024  | 4.52  | 221  | 4.70  | 19.0 |
-| depth  | depth-anything-v2    | 686×518     | 111   | 9    | 115   | 121.8|
+| depth  | depth-anything-v2 S  | 686×518     | 33.6  | 30   | 34.9  | 97.3 |
 | stereo | las2-m (crop)        | 640×480     | 13.9  | 72   | 17.5  | 40.2 |
 | ocr    | PP-OCRv5 server (det→cls→rec)| 960² / 48×320 | 20.0 | 50  | 135   | 35.3 |
 | embed  | SigLIP base/16       | 224²        | 19.3  | 52   | 20.2  | 129  |
@@ -547,7 +547,7 @@ outputs for each row are in the [Gallery](#gallery).
 ### Runtimes compared
 
 One `.hbm`, the same output bytes, inference time on three runtimes (RDK S100P, median ms, the three
-runtimes alternating back to back; minimums and details in [CHANGELOG.md](CHANGELOG.md), 0.11.0).
+runtimes alternating back to back; minimums and details in [CHANGELOG.md](CHANGELOG.md), 0.11.0, and 0.12.0 for Depth Anything V2).
 "Vendor libdnn" is the vendor runtime as it ships; BCDL adds its CPU kernels to libdnn by default
 (`BCDL_CPU_OPS=0` turns them off); the default runtime is bpurt.
 
@@ -559,7 +559,7 @@ runtimes alternating back to back; minimums and details in [CHANGELOG.md](CHANGE
 | LingBot depth refinement (int16) | 1439.6 | 894.4 | 894.4 |
 | PointPillars voxel encoder | 285.7 | 21.1 | **14.2** |
 | PointPillars backbone | 105.6 | 14.5 | **13.9** |
-| Depth Anything V2 | 103.9 | 98.4 | **98.1** |
+| Depth Anything V2 Small | 33.7 | 33.8 | **33.5** |
 | PP-OCRv5 detection 960² | 19.8 | 19.8 | **19.6** |
 | PP-OCRv5 recognition 48×320 | 4.78 | 4.78 | **2.83** |
 | Paraformer encoder (int16) | 24.7 | 24.7 | **24.6** |

@@ -110,18 +110,18 @@
     },
     {
       "task": "depth",
-      "model": "depth_any.hbm",
+      "model": "depth_anything_v2_vits_nashm_686x518.hbm",
       "image": "bus.jpg",
       "input": "686x518",
       "outputs": 1,
-      "model_mb": 121.82,
-      "mem_mb": 18.5,
-      "infer_ms": 104.535,
-      "infer_fps": 9.6,
-      "e2e_ms": 109.059,
-      "e2e_fps": 9.2,
+      "model_mb": 97.26,
+      "mem_mb": 14.2,
+      "infer_ms": 33.574,
+      "infer_fps": 29.8,
+      "e2e_ms": 34.893,
+      "e2e_fps": 28.7,
       "n_results": 1,
-      "summary": "686x518 depth [0.58,17.96]"
+      "summary": "686x518 depth [0.00,8.37]"
     },
     {
       "task": "stereo",

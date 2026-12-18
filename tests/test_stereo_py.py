@@ -71,6 +71,20 @@ def test_pack_resize_matches_full_frame():
     assert np.allclose(out[2], bgr[:, :, 0])  # B
 
 
+def test_pack_resize_halving_is_exact():
+    if not _have("pack_stereo_input", "StereoFit"):
+        pytest.skip("pack_stereo_input not exposed")
+    # Exactly 2:1: each output is its 2x2 block's mean rounded half up, the exact
+    # bilinear value. 37 columns cover the vector loop and its tail. OpenCV on
+    # aarch64 rounds 3-channel images twice here, one level high on 37.5% of these.
+    rng = np.random.default_rng(1)
+    bgr = rng.integers(0, 256, (2 * 23, 2 * 37, 3), dtype=np.uint8)
+    out = bcdl.pack_stereo_input(bgr, 23, 37, bcdl.StereoFit.Resize, False)  # keep BGR
+    s = bgr.astype(np.int64)
+    want = (s[0::2, 0::2] + s[0::2, 1::2] + s[1::2, 0::2] + s[1::2, 1::2] + 2) >> 2
+    assert np.array_equal(out, want.transpose(2, 0, 1).astype(np.float32))
+
+
 # --------------------------------------------------------------------------- #
 # disparity_to_depth: z = fx*baseline/disp, 0 where disp<=eps                   #
 # --------------------------------------------------------------------------- #
