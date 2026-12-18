@@ -248,8 +248,9 @@ BCDL is a generic runtime and loads any `.hbm`. The four fastest routes:
 
 - **models we already compiled, ready to download** — OCR, monocular depth,
   zero-shot stereo, RGB-D depth refinement, super-resolution, sparse features,
-  whole-body pose, real-time segmentation, panoptic driving and industrial
-  anomaly detection — on Hugging Face at
+  scene classification, whole-body pose, real-time segmentation, panoptic
+  driving, industrial anomaly detection, voice activity detection and speech
+  synthesis — on Hugging Face at
   [`ruisv/bcdl-*`](https://huggingface.co/ruisv). **No ONNX export, no
   calibration, no `hb_compile`, no x86 conversion host**;
   `scripts/fetch_models.sh` fetches them for you. Only models whose *weights*

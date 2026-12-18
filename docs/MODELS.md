@@ -538,6 +538,10 @@ they are listed here so you can also just download one by hand.
 | [`ruisv/bcdl-lingbot-depth`](https://huggingface.co/ruisv/bcdl-lingbot-depth) | RGB-D depth refinement, int16 | 1015 MB | Apache-2.0 |
 | [`ruisv/bcdl-superres`](https://huggingface.co/ruisv/bcdl-superres) | ×4 upscaling, Compact **and** SPAN | 43 MB | BSD-3 / Apache-2.0 |
 | [`ruisv/bcdl-xfeat`](https://huggingface.co/ruisv/bcdl-xfeat) | sparse features | 3 MB | Apache-2.0 |
+| [`ruisv/bcdl-places365`](https://huggingface.co/ruisv/bcdl-places365) | scene classification, 365 scenes with the indoor/outdoor flag | 27 MB | CC BY (attribution) |
+| [`ruisv/bcdl-silero-vad`](https://huggingface.co/ruisv/bcdl-silero-vad) | voice activity detection | 1 MB | MIT |
+| [`ruisv/bcdl-matcha-tts`](https://huggingface.co/ruisv/bcdl-matcha-tts) | speech synthesis, acoustic model + front-end tables | 48 MB | Apache-2.0 |
+| [`ruisv/bcdl-vocos`](https://huggingface.co/ruisv/bcdl-vocos) | speech synthesis, vocoder | 17 MB | Apache-2.0 |
 | [`ruisv/bcdl-glass-bottle`](https://huggingface.co/ruisv/bcdl-glass-bottle) | one-class anomaly detection, MVTec `bottle` | 92 MB | **CC BY-NC-SA 4.0** |
 | [`ruisv/bcdl-vitpose-wholebody`](https://huggingface.co/ruisv/bcdl-vitpose-wholebody) | 133-keypoint whole-body pose | 28 MB | **non-commercial** |
 | [`ruisv/bcdl-pidnet`](https://huggingface.co/ruisv/bcdl-pidnet) | real-time semantic segmentation | 18 MB | **non-commercial** |
@@ -553,8 +557,8 @@ curl -fL -o xfeat_nashm_640x480.hbm \
 different question from the upstream repository's badge — see
 [Licensing](#licensing). That is why this list is shorter than the catalogue: the
 Ultralytics-derived builds are AGPL, the face models and PointPillars carry
-non-commercial *weights*, and **NeuFlow v2**, EdgeSAM and OSNet are unresolved.
-Those stay recipe-only, and `fetch_models.sh` still stages them from your own
+non-commercial *weights*, and **NeuFlow v2**, EdgeSAM, OSNet and the wake-word model
+are unresolved. Those stay recipe-only, and `fetch_models.sh` still stages them from your own
 conversion.
 
 NeuFlow is the instructive one: Apache-2.0 code *with the weights committed in

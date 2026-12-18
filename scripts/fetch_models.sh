@@ -194,8 +194,8 @@ copy_staged yoloe_11s_coco80_seg_bpu_nashm_640x640_nv12.hbm \
 copy_staged yoloe26m_indoor99_seg_nashm_640x640_nv12.hbm \
             yoloe26_indoor/out_int8/yoloe26m_indoor99_seg_nashm_640x640_nv12.hbm
 copy_staged yoloe26m_indoor99_labels.txt yoloe26_indoor/yoloe26m_indoor99_labels.txt
-copy_staged places365_resnet50_nashm_224x224_nv12.hbm \
-            places365/out_int8/places365_resnet50_nashm_224x224_nv12.hbm
+from_hf places365_resnet50_nashm_224x224_nv12.hbm ruisv/bcdl-places365 \
+        places365/out_int8/places365_resnet50_nashm_224x224_nv12.hbm
 download categories_places365.txt \
   https://raw.githubusercontent.com/CSAILVision/places365/master/categories_places365.txt
 download IO_places365.txt \
@@ -381,10 +381,10 @@ download paraformer_am.mvn \
 # Voice activity detection: Silero VAD v6.2.3 (16 kHz), converted offline at
 # int16 as one fixed-shape step of the streaming model: a 512-sample chunk with
 # its 64 samples of context in, the LSTM state in and out. The context and the
-# reflection pad are done on the CPU.
+# reflection pad are done on the CPU. Published on Hugging Face; BCDL_SRC_VAD
+# points at a local rebuild instead.
 VAD_DIR="${BCDL_SRC_VAD:-/path/to/converted/silero_vad}"
-copy_or_hf "${VAD_DIR}/silero_vad_16k_int16_nashm.hbm" ruisv/bcdl-silero-vad \
-  "build it with bcdl-model-zoo models/silero_vad, then BCDL_SRC_VAD=<that dir> scripts/fetch_models.sh"
+copy_or_hf "${VAD_DIR}/silero_vad_16k_int16_nashm.hbm" ruisv/bcdl-silero-vad
 # Keyword spotting (wake word): sherpa-onnx's zipformer2 KWS model (zh-en, 3M,
 # chunk 16 / left 64). The encoder is converted offline at int16 after a graph
 # rewrite (the int64 processed_lens becomes a float pad_mask, the softplus is
@@ -401,26 +401,21 @@ copy_or_hf "${KWS_DIR}/kws_zipformer_zh_en_3m_tokens.txt" ruisv/bcdl-kws-zipform
 # Matcha-TTS zh-en acoustic model, converted offline at int16 with a fixed
 # 256-frame window; VocosVocoder chunks longer mels with exact seams. The graph
 # stops at the head's log-magnitude and phase - exp/cos/sin and the iSTFT run
-# on the CPU, because the compiler's quantised cos/sin ruin the phase.
+# on the CPU, because the compiler's quantised cos/sin ruin the phase. Published
+# on Hugging Face; BCDL_SRC_VOCOS points at a local rebuild instead.
 VOCOS_DIR="${BCDL_SRC_VOCOS:-/path/to/converted/vocos}"
-copy_or_hf "${VOCOS_DIR}/vocos_16k_t256_int16_nashm.hbm" ruisv/bcdl-vocos \
-  "build it with bcdl-model-zoo models/vocos, then BCDL_SRC_VOCOS=<that dir> scripts/fetch_models.sh"
+copy_or_hf "${VOCOS_DIR}/vocos_16k_t256_int16_nashm.hbm" ruisv/bcdl-vocos
 # Speech synthesis acoustic model: Matcha-TTS zh-en, two int16 graphs (encoder
 # with the duration predictor, 128 tokens; decoder with three flow-matching
 # steps, 512 frames = 8.2 s), plus the front end's token table and lexicon.
 # The decoder's GroupNorm and attention mask are rewritten so that padding to
 # 512 frames reproduces the unpadded model; a stock fixed-shape export does not.
 # The token embedding lookup runs on the CPU (the table is the .npy), because a
-# float token-id input gets quantised like any activation.
+# float token-id input gets quantised like any activation. Published on Hugging
+# Face; BCDL_SRC_MATCHA points at a local rebuild instead.
 MATCHA_DIR="${BCDL_SRC_MATCHA:-/path/to/converted/matcha}"
-copy_or_hf "${MATCHA_DIR}/matcha_zh_en_enc_l128_int16_nashm.hbm" ruisv/bcdl-matcha-tts \
-  "build it with bcdl-model-zoo models/matcha_tts, then BCDL_SRC_MATCHA=<that dir> scripts/fetch_models.sh"
-copy_or_hf "${MATCHA_DIR}/matcha_zh_en_dec_t512_int16_nashm.hbm" ruisv/bcdl-matcha-tts \
-  "build it with bcdl-model-zoo models/matcha_tts, then BCDL_SRC_MATCHA=<that dir> scripts/fetch_models.sh"
-copy_or_hf "${MATCHA_DIR}/matcha_zh_en_embedding.npy" ruisv/bcdl-matcha-tts \
-  "build it with bcdl-model-zoo models/matcha_tts, then BCDL_SRC_MATCHA=<that dir> scripts/fetch_models.sh"
-copy_or_hf "${MATCHA_DIR}/matcha_zh_en_tokens.txt" ruisv/bcdl-matcha-tts \
-  "build it with bcdl-model-zoo models/matcha_tts, then BCDL_SRC_MATCHA=<that dir> scripts/fetch_models.sh"
-copy_or_hf "${MATCHA_DIR}/matcha_zh_en_lexicon.txt" ruisv/bcdl-matcha-tts \
-  "build it with bcdl-model-zoo models/matcha_tts, then BCDL_SRC_MATCHA=<that dir> scripts/fetch_models.sh"
+for f in matcha_zh_en_enc_l128_int16_nashm.hbm matcha_zh_en_dec_t512_int16_nashm.hbm \
+         matcha_zh_en_embedding.npy matcha_zh_en_tokens.txt matcha_zh_en_lexicon.txt; do
+  copy_or_hf "${MATCHA_DIR}/${f}" ruisv/bcdl-matcha-tts
+done
 echo ">> done. ($(ls -1 "${DEST}"/*.hbm 2>/dev/null | wc -l) models)"

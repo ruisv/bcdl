@@ -14,6 +14,14 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+- **Voice activity detection, speech synthesis and scene classification download from Hugging
+  Face.** `scripts/fetch_models.sh` takes Silero VAD (`ruisv/bcdl-silero-vad`), Matcha-TTS zh-en
+  with its front-end tables (`ruisv/bcdl-matcha-tts`), Vocos (`ruisv/bcdl-vocos`) and Places365
+  (`ruisv/bcdl-places365`) from there; they are the files the tests and the measurements use, byte
+  for byte. `BCDL_SRC_VAD`, `BCDL_SRC_MATCHA` and `BCDL_SRC_VOCOS` still point it at a local
+  rebuild. The wake-word model stays recipe-only: its licence is unresolved.
+
 ## [0.12.0] — 2026-12-18
 
 ### Changed

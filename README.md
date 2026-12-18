@@ -225,7 +225,8 @@ conda install -c https://mirrors.ruis.ai/conda -c conda-forge libbcdl
 BCDL 是通用运行时，能加载任意 `.hbm`。最快的四条路：
 
 - **我们编译好的，直接下载** —— OCR、单目深度、双目立体、RGB-D 深度精修、超分、
-  特征点、全身姿态、实时分割、全景驾驶、工业异常检测，都在 Hugging Face 上：
+  特征点、场景分类、全身姿态、实时分割、全景驾驶、工业异常检测，以及语音端点检测
+  和语音合成，都在 Hugging Face 上：
   [`ruisv/bcdl-*`](https://huggingface.co/ruisv)。**不用导 ONNX、不用校准、
   不用 `hb_compile`、不用 x86 转换机**；`scripts/fetch_models.sh` 会自动去取。
   只有**权重本身可再分发**的模型在那里，清单与许可证见

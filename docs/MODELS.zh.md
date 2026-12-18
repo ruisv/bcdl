@@ -430,6 +430,10 @@ S100P 共用 Nash march，S600 有为它自己编译的版本。BCDL 运行时�
 | [`ruisv/bcdl-lingbot-depth`](https://huggingface.co/ruisv/bcdl-lingbot-depth) | RGB-D 深度精修，int16 | 1015 MB | Apache-2.0 |
 | [`ruisv/bcdl-superres`](https://huggingface.co/ruisv/bcdl-superres) | ×4 超分，Compact **和** SPAN | 43 MB | BSD-3 / Apache-2.0 |
 | [`ruisv/bcdl-xfeat`](https://huggingface.co/ruisv/bcdl-xfeat) | 稀疏特征点 | 3 MB | Apache-2.0 |
+| [`ruisv/bcdl-places365`](https://huggingface.co/ruisv/bcdl-places365) | 场景分类，365 类场景及室内/室外标记 | 27 MB | CC BY（需署名） |
+| [`ruisv/bcdl-silero-vad`](https://huggingface.co/ruisv/bcdl-silero-vad) | 语音端点检测 | 1 MB | MIT |
+| [`ruisv/bcdl-matcha-tts`](https://huggingface.co/ruisv/bcdl-matcha-tts) | 语音合成，声学模型 + 前端词表 | 48 MB | Apache-2.0 |
+| [`ruisv/bcdl-vocos`](https://huggingface.co/ruisv/bcdl-vocos) | 语音合成，声码器 | 17 MB | Apache-2.0 |
 | [`ruisv/bcdl-glass-bottle`](https://huggingface.co/ruisv/bcdl-glass-bottle) | 单类异常检测，MVTec `bottle` | 92 MB | **CC BY-NC-SA 4.0** |
 | [`ruisv/bcdl-vitpose-wholebody`](https://huggingface.co/ruisv/bcdl-vitpose-wholebody) | 133 关键点全身姿态 | 28 MB | **非商用** |
 | [`ruisv/bcdl-pidnet`](https://huggingface.co/ruisv/bcdl-pidnet) | 实时语义分割 | 18 MB | **非商用** |
@@ -443,7 +447,7 @@ curl -fL -o xfeat_nashm_640x480.hbm \
 
 **这里只收录*权重*可再分发的模型**，这和上游仓库挂的许可证徽章是两回事 —— 见
 [许可证](#许可证)。这也是这份列表比总表短的原因：源自 Ultralytics 的 build 是 AGPL，人脸
-模型和 PointPillars 的*权重*是非商用的，而 **NeuFlow v2**、EdgeSAM 和 OSNet 尚无定论。
+模型和 PointPillars 的*权重*是非商用的，而 **NeuFlow v2**、EdgeSAM、OSNet 和唤醒词模型尚无定论。
 这些只提供配方，`fetch_models.sh` 仍会从你自己的转换产物中把它们拷入。
 
 NeuFlow 最能说明问题：Apache-2.0 的代码，*权重就提交在同一个仓库里*，通常这就足以定论

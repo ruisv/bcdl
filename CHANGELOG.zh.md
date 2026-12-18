@@ -13,6 +13,13 @@ BCDL 的所有重要变更都记录在这里。格式遵循
 
 ## [Unreleased]
 
+### 新增
+- **语音端点检测、语音合成和场景分类可以从 Hugging Face 下载。**`scripts/fetch_models.sh` 从那里取
+  Silero VAD（`ruisv/bcdl-silero-vad`）、带前端词表的 Matcha-TTS zh-en（`ruisv/bcdl-matcha-tts`）、
+  Vocos（`ruisv/bcdl-vocos`）和 Places365（`ruisv/bcdl-places365`），与测试和实测所用的文件逐字节相同。
+  `BCDL_SRC_VAD`、`BCDL_SRC_MATCHA`、`BCDL_SRC_VOCOS` 仍可指向本地重建的版本。唤醒词模型许可证尚无定论，
+  仍只提供配方。
+
 ## [0.12.0] — 2026-12-18
 
 ### 变更
