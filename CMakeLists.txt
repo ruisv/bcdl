@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.18)
-project(bcdl LANGUAGES CXX VERSION 0.12.0)
+project(bcdl LANGUAGES CXX VERSION 0.12.1)
 
 # --- Guard: this project only builds on the aarch64 RDK board ----------------
 if(NOT CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64|arm64")
@@ -47,7 +47,7 @@ endif()
 # stays for the files it refuses and for BCDL_RUNTIME=dnn). A shared library that
 # talks to the board's driver library alone; build and install it from its own
 # repository first (it installs a CMake package config).
-find_package(bpurt 0.2 REQUIRED)
+find_package(bpurt 0.3 REQUIRED)
 get_target_property(_bpurt_lib bpurt::bpurt LOCATION)
 get_filename_component(BCDL_BPURT_LIB_DIR "${_bpurt_lib}" DIRECTORY)
 message(STATUS "bpurt ${bpurt_VERSION}: ${_bpurt_lib}")

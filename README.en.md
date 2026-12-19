@@ -4,7 +4,7 @@
 [![C++](https://img.shields.io/badge/C%2B%2B-17-00599C.svg)](CMakeLists.txt)
 [![Python](https://img.shields.io/badge/python-3.9%E2%80%933.14-3776AB.svg)](pyproject.toml)
 [![Platform](https://img.shields.io/badge/platform-RDK%20S100%20%2F%20S100P%20%2F%20S600%20(aarch64)-0A7BBB.svg)](#requirements)
-[![Version](https://img.shields.io/badge/version-0.12.0-informational.svg)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-0.12.1-informational.svg)](CHANGELOG.md)
 
 **English** | [简体中文](README.md)
 
@@ -194,7 +194,7 @@ Prefer a clean, reproducible environment? Create one and pin a version:
 conda create -n bcdl -c https://mirrors.ruis.ai/conda -c conda-forge \
     python=3.12 bcdl
 conda activate bcdl
-# or pin an exact build:   conda install ... "bcdl=0.12.0"
+# or pin an exact build:   conda install ... "bcdl=0.12.1"
 ```
 
 To avoid passing `-c` every time, add the channel to the env (it must sit

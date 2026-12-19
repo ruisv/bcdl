@@ -13,12 +13,18 @@ BCDL 的所有重要变更都记录在这里。格式遵循
 
 ## [Unreleased]
 
+## [0.12.1] — 2026-12-19
+
 ### 新增
 - **语音端点检测、语音合成和场景分类可以从 Hugging Face 下载。**`scripts/fetch_models.sh` 从那里取
   Silero VAD（`ruisv/bcdl-silero-vad`）、带前端词表的 Matcha-TTS zh-en（`ruisv/bcdl-matcha-tts`）、
   Vocos（`ruisv/bcdl-vocos`）和 Places365（`ruisv/bcdl-places365`），与测试和实测所用的文件逐字节相同。
   `BCDL_SRC_VAD`、`BCDL_SRC_MATCHA`、`BCDL_SRC_VOCOS` 仍可指向本地重建的版本。唤醒词模型许可证尚无定论，
   仍只提供配方。
+
+### 变更
+- **对着 bpurt 0.3 编译。**bpurt 0.3 的 soname 改为 `libbpurt.so.0.3`，所以编译 BCDL 需要
+  `find_package(bpurt 0.3 REQUIRED)`，conda 包用 bpurt 0.3.x。库本身没有其他改动；BCDL 0.12.0 的包继续用 bpurt 0.2。
 
 ## [0.12.0] — 2026-12-18
 
@@ -1031,7 +1037,8 @@ BCDL 的所有重要变更都记录在这里。格式遵循
   （`scripts/fetch_models.sh`）、两层测试套件（不依赖 Engine 的 NumPy 测试 + 板上真实
   模型测试）。
 
-[Unreleased]: https://github.com/ruisv/bcdl/compare/v0.12.0...HEAD
+[Unreleased]: https://github.com/ruisv/bcdl/compare/v0.12.1...HEAD
+[0.12.1]: https://github.com/ruisv/bcdl/compare/v0.12.0...v0.12.1
 [0.12.0]: https://github.com/ruisv/bcdl/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/ruisv/bcdl/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/ruisv/bcdl/compare/v0.9.0...v0.10.0

@@ -14,6 +14,8 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.12.1] — 2026-12-19
+
 ### Added
 - **Voice activity detection, speech synthesis and scene classification download from Hugging
   Face.** `scripts/fetch_models.sh` takes Silero VAD (`ruisv/bcdl-silero-vad`), Matcha-TTS zh-en
@@ -21,6 +23,11 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   (`ruisv/bcdl-places365`) from there; they are the files the tests and the measurements use, byte
   for byte. `BCDL_SRC_VAD`, `BCDL_SRC_MATCHA` and `BCDL_SRC_VOCOS` still point it at a local
   rebuild. The wake-word model stays recipe-only: its licence is unresolved.
+
+### Changed
+- **Built against bpurt 0.3.** bpurt 0.3 changes its soname to `libbpurt.so.0.3`, so building BCDL
+  needs `find_package(bpurt 0.3 REQUIRED)` and the conda packages take bpurt 0.3.x. Nothing else in
+  the library changed; BCDL 0.12.0 packages stay on bpurt 0.2.
 
 ## [0.12.0] — 2026-12-18
 
@@ -1298,7 +1305,8 @@ First tagged release. On-board validated on RDK S100P (79 passed, 1 skipped).
   (`scripts/board_bench.py`), repo-local model dir (`scripts/fetch_models.sh`),
   two-tier test suite (Engine-free NumPy + on-board real-model).
 
-[Unreleased]: https://github.com/ruisv/bcdl/compare/v0.12.0...HEAD
+[Unreleased]: https://github.com/ruisv/bcdl/compare/v0.12.1...HEAD
+[0.12.1]: https://github.com/ruisv/bcdl/compare/v0.12.0...v0.12.1
 [0.12.0]: https://github.com/ruisv/bcdl/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/ruisv/bcdl/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/ruisv/bcdl/compare/v0.9.0...v0.10.0
